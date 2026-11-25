@@ -104,7 +104,7 @@ class _AccueilScreenState extends State<AccueilScreen> {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             ),
           ),
-        ),
+  ),
         const SizedBox(height: 20),
         SizedBox(
           height: 120,

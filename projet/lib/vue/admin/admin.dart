@@ -1,17 +1,16 @@
-// Interface d'administration permettant de configurer les règles du chantier en direct
-// en définissant quels équipements de protection individuelle sont strictement obligatoires au portique.
-
 import 'package:flutter/material.dart';
 import '../../modele/equipement.dart';
+import 'ajouter_equipement.dart';
 
 class AdminConfigScreen extends StatefulWidget {
   final List<Equipement> equipements;
   final ValueChanged<List<Equipement>> onChanged;
+
   const AdminConfigScreen({
     super.key,
     required this.equipements,
     required this.onChanged,
-    });
+  });
 
   @override
   State<AdminConfigScreen> createState() => _AdminConfigScreenState();
@@ -25,7 +24,24 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
       }
     });
     widget.onChanged(widget.equipements);
-  }  
+  }
+
+  Future<void> _ouvrirAjoutEquipement() async {
+    final Equipement? nouvelEquipement = await Navigator.push<Equipement>(
+      context,
+      MaterialPageRoute(builder: (_) => const AjouterEquipementScreen()),
+    );
+
+    if (nouvelEquipement != null && mounted) {
+      setState(() {
+        final existeDeja = widget.equipements.any((e) => e.id == nouvelEquipement.id);
+        if (!existeDeja) {
+          widget.equipements.add(nouvelEquipement);
+        }
+      });
+      widget.onChanged(widget.equipements);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,8 +63,15 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
           ),
         ],
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _ouvrirAjoutEquipement,
+        backgroundColor: Colors.amber,
+        foregroundColor: Colors.black,
+        icon: const Icon(Icons.add_a_photo),
+        label: const Text('Ajouter un équipement', style: TextStyle(fontWeight: FontWeight.bold)),
+      ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
         children: [
           Card(
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -70,19 +93,24 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
           ),
           const SizedBox(height: 12),
           ...widget.equipements.map((item) {
+            String sousTitre = item.isRequired ? 'Obligatoire au portique' : 'Facultatif';
+            if (item.personnalise && !item.detectable) {
+              sousTitre += ' • Dataset 20 photos prêt (en attente réentraînement)';
+            }
+
             return Card(
               margin: const EdgeInsets.symmetric(vertical: 4),
               child: SwitchListTile(
-                secondary:
-                    Text(item.icon, style: const TextStyle(fontSize: 24)),
+                secondary: Text(item.icon, style: const TextStyle(fontSize: 24)),
                 title: Text(
                   item.nom,
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 subtitle: Text(
-                  item.isRequired ? 'Obligatoire au portique' : 'Facultatif',
+                  sousTitre,
                   style: TextStyle(
                     color: item.isRequired ? Colors.amber : Colors.grey,
+                    fontSize: 12,
                   ),
                 ),
                 value: item.isRequired,

@@ -1,10 +1,7 @@
-// Contrôleur de navigation globale chargeant les classes d'EPI depuis labels.txt
-// et synchronisant la liste des équipements entre l'administration et le scanner.
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import '../modele/equipement.dart';
-import '../service/auth_service.dart';
+import '../service/equipement_custom_service.dart';
 import 'scan/scanner.dart';
 import 'admin/admin.dart';
 import 'historique/historique.dart';
@@ -26,7 +23,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
     'vest': ('Gilet haute visibilité', '🦺'),
     'gloves': ('Gants de protection', '🧤'),
     'boots': ('Chaussures de sécurité', '🥾'),
-    'goggles': ('Lunettes de protection', '𥽌'),
+    'goggles': ('Lunettes de protection', '🥽'),
     'ears': ('Protection auditive', '🎧'),
     'harness': ('Harnais de sécurité', '🧗'),
     'mask': ('Masque respiratoire', '😷'),
@@ -39,6 +36,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
   }
 
   Future<void> _chargerLabels() async {
+    List<Equipement> liste = [];
     try {
       final String contenu = await rootBundle.loadString('assets/labels.txt');
       final List<String> lignes = contenu
@@ -47,21 +45,36 @@ class _NavigationScreenState extends State<NavigationScreen> {
           .where((l) => l.isNotEmpty)
           .toList();
 
+      liste = lignes.map((label) {
+        final meta = _labelsMetadonnees[label];
+        return Equipement(
+          id: label,
+          nom: meta?.$1 ?? label,
+          icon: meta?.$2 ?? '🛡️',
+          isRequired: label == 'helmet' || label == 'vest' || label == 'boots',
+        );
+      }).toList();
+    } catch (e) {
+      debugPrint("labels.txt introuvable, chargement des équipements par défaut : $e");
+      liste = [
+        Equipement(id: 'helmet', nom: 'Casque de chantier', icon: '🪖', isRequired: true),
+        Equipement(id: 'vest', nom: 'Gilet haute visibilité', icon: '🦺', isRequired: true),
+      ];
+    }
+
+    // Ajoute les équipements personnalisés enregistrés dans SQLite (ex: Masque respiratoire)
+    final persos = await EquipementCustomService.chargerEquipementsPersonnalises();
+    for (final p in persos) {
+      if (!liste.any((e) => e.id == p.id)) {
+        liste.add(p);
+      }
+    }
+
+    if (mounted) {
       setState(() {
-        _equipements = lignes.map((label) {
-          final meta = _labelsMetadonnees[label];
-          return Equipement(
-            id: label,
-            nom: meta?.$1 ?? label,
-            icon: meta?.$2 ?? '🛡️',
-            isRequired: label == 'helmet' || label == 'vest' || label == 'boots',
-          );
-        }).toList();
+        _equipements = liste;
         _isLoading = false;
       });
-    } catch (e) {
-      debugPrint("Erreur lors du chargement de labels.txt : $e");
-      setState(() => _isLoading = false);
     }
   }
 
@@ -69,24 +82,18 @@ class _NavigationScreenState extends State<NavigationScreen> {
   Widget build(BuildContext context) {
     if (_isLoading) {
       return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+        backgroundColor: Colors.black,
+        body: Center(child: CircularProgressIndicator(color: Colors.amber)),
       );
-    }
-
-    final scan = ScanScreen(
-      equipementsRequis: _equipements.where((e) => e.isRequired).toList(),
-    );
-
-    // Ouvrier : uniquement le scan, sans barre de navigation ni config/historique.
-    if (AuthService.utilisateurCourant?.role != 'admin') {
-      return Scaffold(body: scan);
     }
 
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
         children: [
-          scan,
+          ScanScreen(
+            equipementsRequis: _equipements.where((e) => e.isRequired).toList(),
+          ),
           AdminConfigScreen(
             equipements: _equipements,
             onChanged: (updatedList) {
@@ -112,7 +119,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           NavigationDestination(
             icon: Icon(Icons.admin_panel_settings_outlined),
             selectedIcon: Icon(Icons.admin_panel_settings),
-            label: 'Config Admin',
+            label: 'Config',
           ),
           NavigationDestination(
             icon: Icon(Icons.bar_chart_outlined),

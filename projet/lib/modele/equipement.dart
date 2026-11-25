@@ -7,6 +7,8 @@ class Equipement {
   final String nom;
   final String icon;
   bool isRequired;
+  final bool personnalise;
+  final bool detectable;
 
   Equipement({
     required this.id,
@@ -14,5 +16,7 @@ class Equipement {
     this.idBase,
     required this.icon,
     this.isRequired = false,
+    this.personnalise = false,
+    this.detectable = true,
   });
 }
