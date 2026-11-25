@@ -1,10 +1,4 @@
-// Service d'inférence TFLite : charge le modèle YOLO11n exporté par Ultralytics,
-// prépare chaque image de la caméra (rotation, letterbox, normalisation) dans un
-// tampon de nombres, lance le modèle et décode ses sorties en détections dont les
-// coordonnées sont normalisées entre 0 et 1 par rapport à l'image redressée.
-
 import 'dart:math';
-import 'dart:typed_data';
 import 'dart:ui';
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
@@ -12,67 +6,44 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:tflite_flutter/tflite_flutter.dart';
 import '../modele/detection.dart';
 
-/// Géométrie du letterbox appliqué à une image, pour remettre les boîtes
-/// du modèle dans le repère de l'image d'origine.
-class _Cadre {
-  final double echelle; // facteur de redimensionnement image -> entrée du modèle
-  final int padX; // bandes grises ajoutées à gauche (en pixels du modèle)
-  final int padY; // bandes grises ajoutées en haut
-  final int largeur; // dimensions de l'image redressée (après rotation)
-  final int hauteur;
-
-  const _Cadre(this.echelle, this.padX, this.padY, this.largeur, this.hauteur);
-}
-
 class TfliteService {
   Interpreter? _interpreter;
   List<String> _labels = [];
-
   int _inputSize = 640;
-  bool _nchw = true; // [1, 3, 640, 640] (export Ultralytics) ou [1, 640, 640, 3]
-  int _nbCanaux = 0; // 4 coordonnées + 1 score par classe (10 pour 6 classes)
-  int _nbBoites = 0; // 8400 boîtes candidates pour une entrée 640x640
-  bool _sortieTransposee = false; // [1, 8400, 10] au lieu de [1, 10, 8400]
-
-  Float32List _entree = Float32List(0);
-  Float32List _sortie = Float32List(0);
+  TensorType _inputType = TensorType.float32;
+  double _inputScale = 1.0 / 255.0;
+  int _inputZeroPoint = 0;
   bool _isLoaded = false;
 
   bool get isLoaded => _isLoaded;
 
   static const Map<String, String> _nomsAffichage = {
-    'person': 'Personne',
     'helmet': 'Casque',
     'vest': 'Gilet HV',
     'gloves': 'Gants',
     'boots': 'Chaussures',
     'goggles': 'Lunettes',
+    'ears': 'Casque audio',
+    'harness': 'Harnais',
+    'mask': 'Masque',
+    'person': 'Personne',
   };
 
-  /// Charge le modèle et la liste des classes.
-  /// labels.txt doit contenir les classes DANS L'ORDRE DU MODÈLE, une par ligne
-  /// (person, helmet, vest, gloves, boots, goggles pour le run 4).
   Future<bool> chargerModele({
-    String modelAsset = 'assets/best.tflite',
+    String modelAsset = 'assets/model_v2.tflite',
     String labelsAsset = 'assets/labels.txt',
   }) async {
     try {
       final options = InterpreterOptions()..threads = 4;
       _interpreter = await Interpreter.fromAsset(modelAsset, options: options);
 
-      // Forme de l'entrée : Ultralytics exporte en [1, 3, 640, 640] (couleurs d'abord).
-      final inShape = _interpreter!.getInputTensor(0).shape;
-      _nchw = inShape[1] == 3;
-      _inputSize = _nchw ? inShape[2] : inShape[1];
+      final inputTensor = _interpreter!.getInputTensor(0);
+      _inputSize = inputTensor.shape[1];
+      _inputType = inputTensor.type;
+      _inputScale = inputTensor.params.scale;
+      _inputZeroPoint = inputTensor.params.zeroPoint;
 
-      // Forme de la sortie : [1, 4 + nbClasses, 8400].
-      final outShape = _interpreter!.getOutputTensor(0).shape;
-      _sortieTransposee = outShape[1] > outShape[2];
-      _nbCanaux = _sortieTransposee ? outShape[2] : outShape[1];
-      _nbBoites = _sortieTransposee ? outShape[1] : outShape[2];
-
-      _entree = Float32List(_inputSize * _inputSize * 3);
-      _sortie = Float32List(_nbCanaux * _nbBoites);
+      final outTensor = _interpreter!.getOutputTensor(0);
 
       final contenuLabels = await rootBundle.loadString(labelsAsset);
       _labels = contenuLabels
@@ -81,21 +52,10 @@ class TfliteService {
           .where((l) => l.isNotEmpty)
           .toList();
 
-      // Sécurité : si labels.txt ne correspond pas au modèle, chaque détection
-      // porterait un faux nom. On refuse plutôt que d'afficher n'importe quoi.
-      if (_labels.length != _nbCanaux - 4) {
-        debugPrint(
-          'ERREUR : labels.txt contient ${_labels.length} classes '
-          'mais le modèle en sort ${_nbCanaux - 4}. Corriger labels.txt.',
-        );
-        _isLoaded = false;
-        return false;
-      }
-
       _isLoaded = true;
       debugPrint(
-        'Modèle chargé : entrée $inShape (${_nchw ? "NCHW" : "NHWC"}), '
-        'sortie $outShape, classes $_labels',
+        'TFLite chargé | Entrée: ${_inputSize}x$_inputSize ($_inputType, scale=$_inputScale, zp=$_inputZeroPoint) '
+        '| Sortie: ${outTensor.shape} (${outTensor.type}, scale=${outTensor.params.scale}, zp=${outTensor.params.zeroPoint})',
       );
       return true;
     } catch (e) {
@@ -105,214 +65,361 @@ class TfliteService {
     }
   }
 
-  /// Analyse une image de la caméra et renvoie les détections retenues.
   List<Detection> detecterSurFrame(
     CameraImage cameraImage, {
     int sensorOrientation = 90,
     bool isFrontCamera = false,
     double seuilConfiance = 0.50,
   }) {
-    if (!_isLoaded || _interpreter == null) return [];
+    if (!_isLoaded || _interpreter == null || _labels.isEmpty) {
+      return [];
+    }
 
     try {
-      // 1. Image caméra -> tampon d'entrée du modèle (rotation + letterbox + /255)
-      final cadre = _preparerEntree(cameraImage, sensorOrientation, isFrontCamera);
-      if (cadre == null) return [];
+      // 1. Conversion directe YUV420/BGRA -> tenseur d'entrée (int8, uint8 ou float32)
+      final input = _construireTenseurDepuisCamera(
+        cameraImage,
+        sensorOrientation: sensorOrientation,
+        isFrontCamera: isFrontCamera,
+      );
+      if (input == null) return [];
 
-      // 2. Inférence : on copie le tampon dans le tenseur d'entrée, on lance le
-      //    modèle, puis on relit les octets du tenseur de sortie.
-      _interpreter!.getInputTensor(0).data = _entree.buffer.asUint8List();
-      _interpreter!.invoke();
-      final octets = _interpreter!.getOutputTensor(0).data;
-      final lecture = ByteData.sublistView(octets);
-      for (int i = 0; i < _sortie.length; i++) {
-        _sortie[i] = lecture.getFloat32(i * 4, Endian.little);
+      // 2. Exécution de l'inférence et déquantification de la sortie
+      final outputTensors = _interpreter!.getOutputTensors();
+      final List<Detection> brutes = [];
+
+      if (outputTensors.length == 1) {
+        final outTensor = outputTensors[0];
+        final shape = outTensor.shape;
+        final List<List<double>> matriceDequantifiee = _executerSortieUnique(
+          input,
+          shape,
+          outTensor.type,
+          outTensor.params.scale,
+          outTensor.params.zeroPoint,
+        );
+
+        brutes.addAll(_decoderSortieYolo(matriceDequantifiee, shape, seuilConfiance));
+      } else if (outputTensors.length >= 3) {
+        final numDetections = outputTensors[1].shape[1];
+        final boxes = List.generate(
+          1,
+          (_) => List.generate(numDetections, (_) => List<double>.filled(4, 0.0)),
+        );
+        final classes = List.generate(1, (_) => List<double>.filled(numDetections, 0.0));
+        final scores = List.generate(1, (_) => List<double>.filled(numDetections, 0.0));
+        final count = List<double>.filled(1, 0.0);
+
+        final outputs = <int, Object>{
+          0: boxes,
+          1: classes,
+          2: scores,
+          if (outputTensors.length >= 4) 3: count,
+        };
+
+        _interpreter!.runForMultipleInputs([input], outputs);
+        brutes.addAll(_decoderSortieSsd(boxes[0], classes[0], scores[0], seuilConfiance));
       }
 
-      // 3. Décodage des 8400 boîtes candidates, puis suppression des doublons
-      final brutes = _decoder(cadre, seuilConfiance);
+      // 3. Suppression des boîtes superposées (NMS)
       return _appliquerNMS(brutes, iouThreshold: 0.45);
-    } catch (e) {
-      debugPrint('Erreur pendant la détection : $e');
+    } catch (e, stack) {
+      debugPrint('Erreur inférence TFLite : $e\n$stack');
       return [];
     }
   }
 
-  /// Remplit [_entree] à partir de l'image caméra, en une seule passe :
-  /// conversion YUV -> RGB, rotation selon le capteur, miroir éventuel,
-  /// redimensionnement en gardant les proportions (letterbox, bandes grises
-  /// 114 comme à l'entraînement) et normalisation entre 0 et 1.
-  _Cadre? _preparerEntree(CameraImage image, int rotation, bool miroir) {
-    final bool yuv = image.format.group == ImageFormatGroup.yuv420;
-    final bool bgra = image.format.group == ImageFormatGroup.bgra8888;
-    if (!yuv && !bgra) return null;
+  /// Exécute le modèle pour une sortie YOLO unique (int8, uint8 ou float32) et renvoie une matrice [dim1][dim2] en double
+  List<List<double>> _executerSortieUnique(
+    Object input,
+    List<int> shape,
+    TensorType outType,
+    double scale,
+    int zeroPoint,
+  ) {
+    final int d1 = shape[1];
+    final int d2 = shape[2];
 
-    final int w = image.width;
-    final int h = image.height;
-    final int rot = ((rotation % 360) + 360) % 360;
-    final bool tourne = rot == 90 || rot == 270;
-    final int rw = tourne ? h : w; // dimensions de l'image redressée
-    final int rh = tourne ? w : h;
+    if (outType == TensorType.int8 || outType == TensorType.uint8) {
+      final rawOutput = List.generate(
+        shape[0],
+        (_) => List.generate(d1, (_) => List<int>.filled(d2, 0)),
+      );
 
-    final int s = _inputSize;
-    final double echelle = min(s / rw, s / rh);
-    final int nw = (rw * echelle).round();
-    final int nh = (rh * echelle).round();
-    final int padX = (s - nw) ~/ 2;
-    final int padY = (s - nh) ~/ 2;
+      _interpreter!.run(input, rawOutput);
 
-    _entree.fillRange(0, _entree.length, 114 / 255.0);
+      final double s = scale > 0 ? scale : (1.0 / 255.0);
+      final matriceRaw = rawOutput[0];
 
-    final Uint8List p0 = image.planes[0].bytes;
-    final int ligne0 = image.planes[0].bytesPerRow;
-    Uint8List? pu;
-    Uint8List? pv;
-    int ligneUV = 0;
-    int pasUV = 1;
-    if (yuv) {
-      pu = image.planes[1].bytes;
-      pv = image.planes[2].bytes;
-      ligneUV = image.planes[1].bytesPerRow;
-      pasUV = image.planes[1].bytesPerPixel ?? 1;
+      return List.generate(
+        d1,
+        (i) => List<double>.generate(
+          d2,
+          (j) => (matriceRaw[i][j] - zeroPoint) * s,
+          growable: false,
+        ),
+        growable: false,
+      );
+    } else {
+      final floatOutput = List.generate(
+        shape[0],
+        (_) => List.generate(d1, (_) => List<double>.filled(d2, 0.0)),
+      );
+
+      _interpreter!.run(input, floatOutput);
+      return floatOutput[0];
     }
-
-    final int plan = s * s;
-    for (int oy = 0; oy < nh; oy++) {
-      int ry = (oy / echelle).floor();
-      if (ry >= rh) ry = rh - 1;
-      for (int ox = 0; ox < nw; ox++) {
-        int rx = (ox / echelle).floor();
-        if (rx >= rw) rx = rw - 1;
-        if (miroir) rx = rw - 1 - rx;
-
-        // (rx, ry) dans l'image redressée -> (sx, sy) dans l'image du capteur
-        int sx;
-        int sy;
-        switch (rot) {
-          case 90:
-            sx = ry;
-            sy = h - 1 - rx;
-            break;
-          case 180:
-            sx = w - 1 - rx;
-            sy = h - 1 - ry;
-            break;
-          case 270:
-            sx = w - 1 - ry;
-            sy = rx;
-            break;
-          default:
-            sx = rx;
-            sy = ry;
-        }
-
-        double r;
-        double g;
-        double b;
-        if (yuv) {
-          final int yy = p0[sy * ligne0 + sx];
-          final int iuv = (sy >> 1) * ligneUV + (sx >> 1) * pasUV;
-          final int uu = pu![iuv] - 128;
-          final int vv = pv![iuv] - 128;
-          r = yy + 1.370705 * vv;
-          g = yy - 0.337633 * uu - 0.698001 * vv;
-          b = yy + 1.732446 * uu;
-        } else {
-          final int i = sy * ligne0 + sx * 4;
-          b = p0[i].toDouble();
-          g = p0[i + 1].toDouble();
-          r = p0[i + 2].toDouble();
-        }
-        r = (r < 0 ? 0 : (r > 255 ? 255 : r)) / 255.0;
-        g = (g < 0 ? 0 : (g > 255 ? 255 : g)) / 255.0;
-        b = (b < 0 ? 0 : (b > 255 ? 255 : b)) / 255.0;
-
-        final int px = padX + ox;
-        final int py = padY + oy;
-        if (_nchw) {
-          final int k = py * s + px;
-          _entree[k] = r;
-          _entree[plan + k] = g;
-          _entree[2 * plan + k] = b;
-        } else {
-          final int k = (py * s + px) * 3;
-          _entree[k] = r;
-          _entree[k + 1] = g;
-          _entree[k + 2] = b;
-        }
-      }
-    }
-    return _Cadre(echelle, padX, padY, rw, rh);
   }
 
-  /// Lit les 8400 boîtes candidates et garde celles dont la meilleure classe
-  /// dépasse le seuil. Les coordonnées sont remises dans le repère de l'image
-  /// redressée (sans les bandes grises), puis normalisées entre 0 et 1.
-  List<Detection> _decoder(_Cadre c, double seuil) {
+  /// Échantillonne, tourne et quantifie directement les pixels caméra à la taille _inputSize x _inputSize
+  Object? _construireTenseurDepuisCamera(
+    CameraImage image, {
+    required int sensorOrientation,
+    required bool isFrontCamera,
+  }) {
+    final int camW = image.width;
+    final int camH = image.height;
+    final bool swapAxes = sensorOrientation == 90 || sensorOrientation == 270;
+    final int rotW = swapAxes ? camH : camW;
+    final int rotH = swapAxes ? camW : camH;
+
+    final bool isInt8 = _inputType == TensorType.int8;
+    final bool isUint8 = _inputType == TensorType.uint8;
+    final bool isQuant = isInt8 || isUint8;
+
+    final bool isYuv = image.format.group == ImageFormatGroup.yuv420;
+    final bool isBgra = image.format.group == ImageFormatGroup.bgra8888;
+    if (!isYuv && !isBgra) return null;
+
+    final yPlane = image.planes[0].bytes;
+    final int yRowStride = image.planes[0].bytesPerRow;
+    final uPlane = isYuv ? image.planes[1].bytes : yPlane;
+    final vPlane = isYuv ? image.planes[2].bytes : yPlane;
+    final int uvRowStride = isYuv ? image.planes[1].bytesPerRow : 0;
+    final int uvPixelStride = isYuv ? (image.planes[1].bytesPerPixel ?? 1) : 1;
+
+    int quantizeChannel(int pixel255) {
+      if (isInt8) {
+        if (_inputScale > 0) {
+          return (((pixel255 / 255.0) / _inputScale) + _inputZeroPoint)
+              .round()
+              .clamp(-128, 127);
+        }
+        return (pixel255 - 128).clamp(-128, 127);
+      } else {
+        if (_inputScale > 0) {
+          return (((pixel255 / 255.0) / _inputScale) + _inputZeroPoint)
+              .round()
+              .clamp(0, 255);
+        }
+        return pixel255.clamp(0, 255);
+      }
+    }
+
+    List<int> pixelQuant(int tx, int ty) {
+      int rx = (tx * rotW) ~/ _inputSize;
+      final int ry = (ty * rotH) ~/ _inputSize;
+      if (isFrontCamera) rx = rotW - 1 - rx;
+
+      int srcX;
+      int srcY;
+      if (sensorOrientation == 90) {
+        srcX = ry;
+        srcY = camH - 1 - rx;
+      } else if (sensorOrientation == 270) {
+        srcX = camW - 1 - ry;
+        srcY = rx;
+      } else if (sensorOrientation == 180) {
+        srcX = camW - 1 - rx;
+        srcY = camH - 1 - ry;
+      } else {
+        srcX = rx;
+        srcY = ry;
+      }
+
+      srcX = srcX.clamp(0, camW - 1);
+      srcY = srcY.clamp(0, camH - 1);
+
+      int r, g, b;
+      if (isYuv) {
+        final int yVal = yPlane[srcY * yRowStride + srcX];
+        final int uvIdx = (srcY >> 1) * uvRowStride + (srcX >> 1) * uvPixelStride;
+        final int uVal = uPlane[uvIdx];
+        final int vVal = vPlane[uvIdx];
+
+        r = (yVal + 1.370705 * (vVal - 128)).round().clamp(0, 255);
+        g = (yVal - 0.337633 * (uVal - 128) - 0.698001 * (vVal - 128)).round().clamp(0, 255);
+        b = (yVal + 1.732446 * (uVal - 128)).round().clamp(0, 255);
+      } else {
+        final int offset = srcY * yRowStride + srcX * 4;
+        b = yPlane[offset];
+        g = yPlane[offset + 1];
+        r = yPlane[offset + 2];
+      }
+
+      return [quantizeChannel(r), quantizeChannel(g), quantizeChannel(b)];
+    }
+
+    List<double> pixelFloat(int tx, int ty) {
+      int rx = (tx * rotW) ~/ _inputSize;
+      final int ry = (ty * rotH) ~/ _inputSize;
+      if (isFrontCamera) rx = rotW - 1 - rx;
+
+      int srcX;
+      int srcY;
+      if (sensorOrientation == 90) {
+        srcX = ry;
+        srcY = camH - 1 - rx;
+      } else if (sensorOrientation == 270) {
+        srcX = camW - 1 - ry;
+        srcY = rx;
+      } else if (sensorOrientation == 180) {
+        srcX = camW - 1 - rx;
+        srcY = camH - 1 - ry;
+      } else {
+        srcX = rx;
+        srcY = ry;
+      }
+
+      srcX = srcX.clamp(0, camW - 1);
+      srcY = srcY.clamp(0, camH - 1);
+
+      int r, g, b;
+      if (isYuv) {
+        final int yVal = yPlane[srcY * yRowStride + srcX];
+        final int uvIdx = (srcY >> 1) * uvRowStride + (srcX >> 1) * uvPixelStride;
+        final int uVal = uPlane[uvIdx];
+        final int vVal = vPlane[uvIdx];
+
+        r = (yVal + 1.370705 * (vVal - 128)).round().clamp(0, 255);
+        g = (yVal - 0.337633 * (uVal - 128) - 0.698001 * (vVal - 128)).round().clamp(0, 255);
+        b = (yVal + 1.732446 * (uVal - 128)).round().clamp(0, 255);
+      } else {
+        final int offset = srcY * yRowStride + srcX * 4;
+        b = yPlane[offset];
+        g = yPlane[offset + 1];
+        r = yPlane[offset + 2];
+      }
+
+      return [r / 255.0, g / 255.0, b / 255.0];
+    }
+
+    if (isQuant) {
+      return [
+        List.generate(
+          _inputSize,
+          (ty) => List.generate(_inputSize, (tx) => pixelQuant(tx, ty), growable: false),
+          growable: false,
+        ),
+      ];
+    } else {
+      return [
+        List.generate(
+          _inputSize,
+          (ty) => List.generate(_inputSize, (tx) => pixelFloat(tx, ty), growable: false),
+          growable: false,
+        ),
+      ];
+    }
+  }
+
+  List<Detection> _decoderSortieYolo(
+    List<List<double>> matrice,
+    List<int> shape,
+    double seuil,
+  ) {
     final List<Detection> detections = [];
-    final int nbClasses = _nbCanaux - 4;
-    final double s = _inputSize.toDouble();
+    final bool transpose = shape[1] < shape[2];
+    final int nbBoites = transpose ? shape[2] : shape[1];
+    final int nbCanaux = transpose ? shape[1] : shape[2];
+    final int nbClasses = min(_labels.length, nbCanaux - 4);
 
-    double val(int canal, int i) => _sortieTransposee
-        ? _sortie[i * _nbCanaux + canal]
-        : _sortie[canal * _nbBoites + i];
+    if (nbClasses <= 0) return detections;
 
-    for (int i = 0; i < _nbBoites; i++) {
-      double meilleur = 0.0;
-      int classe = 0;
-      for (int k = 0; k < nbClasses; k++) {
-        final double score = val(4 + k, i);
-        if (score > meilleur) {
-          meilleur = score;
-          classe = k;
+    for (int i = 0; i < nbBoites; i++) {
+      double maxScore = 0.0;
+      int bestClassIdx = 0;
+
+      for (int c = 0; c < nbClasses; c++) {
+        final double score = transpose ? matrice[4 + c][i] : matrice[i][4 + c];
+        if (score > maxScore) {
+          maxScore = score;
+          bestClassIdx = c;
         }
       }
-      if (meilleur < seuil) continue;
 
-      double cx = val(0, i);
-      double cy = val(1, i);
-      double bw = val(2, i);
-      double bh = val(3, i);
+      if (maxScore < seuil) continue;
 
-      // Les exports récents sortent des coordonnées entre 0 et 1, les anciens
-      // en pixels du modèle : on ramène tout en pixels du modèle.
-      if (cx <= 1.5 && cy <= 1.5 && bw <= 1.5 && bh <= 1.5) {
-        cx *= s;
-        cy *= s;
-        bw *= s;
-        bh *= s;
+      double cx = transpose ? matrice[0][i] : matrice[i][0];
+      double cy = transpose ? matrice[1][i] : matrice[i][1];
+      double w = transpose ? matrice[2][i] : matrice[i][2];
+      double h = transpose ? matrice[3][i] : matrice[i][3];
+
+      if (w > 1.5 || h > 1.5) {
+        cx /= _inputSize;
+        cy /= _inputSize;
+        w /= _inputSize;
+        h /= _inputSize;
       }
 
-      // On retire les bandes grises et on revient à l'image redressée
-      final double x1 = ((cx - bw / 2) - c.padX) / c.echelle / c.largeur;
-      final double y1 = ((cy - bh / 2) - c.padY) / c.echelle / c.hauteur;
-      final double x2 = ((cx + bw / 2) - c.padX) / c.echelle / c.largeur;
-      final double y2 = ((cy + bh / 2) - c.padY) / c.echelle / c.hauteur;
+      final double left = (cx - w / 2).clamp(0.0, 1.0);
+      final double top = (cy - h / 2).clamp(0.0, 1.0);
+      final double width = w.clamp(0.0, 1.0 - left);
+      final double height = h.clamp(0.0, 1.0 - top);
 
-      final double left = x1.clamp(0.0, 1.0);
-      final double top = y1.clamp(0.0, 1.0);
-      final double right = x2.clamp(0.0, 1.0);
-      final double bottom = y2.clamp(0.0, 1.0);
-      if (right <= left || bottom <= top) continue;
-
-      final String id = _labels[classe];
+      final String classId = _labels[bestClassIdx];
       detections.add(
         Detection(
-          idEquipement: id,
-          label: _nomsAffichage[id] ?? id,
-          confidence: meilleur,
-          boundingBox: Rect.fromLTRB(left, top, right, bottom),
+          idEquipement: classId,
+          label: _nomsAffichage[classId] ?? classId,
+          confidence: maxScore,
+          boundingBox: Rect.fromLTWH(left, top, width, height),
+        ),
+      );
+    }
+
+    return detections;
+  }
+
+  List<Detection> _decoderSortieSsd(
+    List<List<double>> boxes,
+    List<double> classes,
+    List<double> scores,
+    double seuil,
+  ) {
+    final List<Detection> detections = [];
+    for (int i = 0; i < scores.length; i++) {
+      if (scores[i] < seuil) continue;
+      final int classIdx = classes[i].round();
+      if (classIdx < 0 || classIdx >= _labels.length) continue;
+
+      final double top = boxes[i][0].clamp(0.0, 1.0);
+      final double left = boxes[i][1].clamp(0.0, 1.0);
+      final double bottom = boxes[i][2].clamp(0.0, 1.0);
+      final double right = boxes[i][3].clamp(0.0, 1.0);
+
+      final String classId = _labels[classIdx];
+      detections.add(
+        Detection(
+          idEquipement: classId,
+          label: _nomsAffichage[classId] ?? classId,
+          confidence: scores[i],
+          boundingBox: Rect.fromLTWH(
+            left,
+            top,
+            (right - left).clamp(0.0, 1.0),
+            (bottom - top).clamp(0.0, 1.0),
+          ),
         ),
       );
     }
     return detections;
   }
 
-  /// Supprime les boîtes en double : pour une même classe, on garde la plus sûre
-  /// et on retire celles qui la recouvrent à plus de [iouThreshold].
   List<Detection> _appliquerNMS(List<Detection> detections, {double iouThreshold = 0.45}) {
     detections.sort((a, b) => b.confidence.compareTo(a.confidence));
     final List<Detection> retenues = [];
+
     for (final det in detections) {
       bool chevauchement = false;
       for (final gardee in retenues) {
@@ -322,7 +429,9 @@ class TfliteService {
           break;
         }
       }
-      if (!chevauchement) retenues.add(det);
+      if (!chevauchement) {
+        retenues.add(det);
+      }
     }
     return retenues;
   }

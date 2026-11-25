@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import '../../modele/equipement.dart';
 import '../../service/equipement_custom_service.dart';
+import '../../service/auth_service.dart';
 
 class AjouterEquipementScreen extends StatefulWidget {
   const AjouterEquipementScreen({super.key});
@@ -621,6 +622,22 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (AuthService.utilisateurCourant?.role != 'admin') {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Accès refusé')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Seul un administrateur peut ajouter un équipement.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16, color: Colors.redAccent),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Ajouter un équipement'),

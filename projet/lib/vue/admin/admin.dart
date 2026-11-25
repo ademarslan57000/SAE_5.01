@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../modele/equipement.dart';
+import '../../service/auth_service.dart';
 import 'ajouter_equipement.dart';
 
 class AdminConfigScreen extends StatefulWidget {
@@ -17,6 +18,8 @@ class AdminConfigScreen extends StatefulWidget {
 }
 
 class _AdminConfigScreenState extends State<AdminConfigScreen> {
+  bool get _estAdmin => AuthService.utilisateurCourant?.role == 'admin';
+
   void _toggleAll(bool value) {
     setState(() {
       for (var item in widget.equipements) {
@@ -27,6 +30,16 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
   }
 
   Future<void> _ouvrirAjoutEquipement() async {
+    if (!_estAdmin) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Action réservée aux administrateurs.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
     final Equipement? nouvelEquipement = await Navigator.push<Equipement>(
       context,
       MaterialPageRoute(builder: (_) => const AjouterEquipementScreen()),
@@ -63,15 +76,17 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _ouvrirAjoutEquipement,
-        backgroundColor: Colors.amber,
-        foregroundColor: Colors.black,
-        icon: const Icon(Icons.add_a_photo),
-        label: const Text('Ajouter un équipement', style: TextStyle(fontWeight: FontWeight.bold)),
-      ),
+      floatingActionButton: _estAdmin
+          ? FloatingActionButton.extended(
+              onPressed: _ouvrirAjoutEquipement,
+              backgroundColor: Colors.amber,
+              foregroundColor: Colors.black,
+              icon: const Icon(Icons.add_a_photo),
+              label: const Text('Ajouter un équipement', style: TextStyle(fontWeight: FontWeight.bold)),
+            )
+          : null,
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+        padding: EdgeInsets.fromLTRB(16, 16, 16, _estAdmin ? 88 : 16),
         children: [
           Card(
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -91,6 +106,27 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
               ),
             ),
           ),
+          if (!_estAdmin) ...[
+            const SizedBox(height: 8),
+            Card(
+              color: Colors.orange.withValues(alpha: 0.15),
+              child: const Padding(
+                padding: EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline, color: Colors.orangeAccent),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Mode ouvrier : seul un administrateur peut ajouter de nouveaux équipements.',
+                        style: TextStyle(color: Colors.orangeAccent, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           ...widget.equipements.map((item) {
             String sousTitre = item.isRequired ? 'Obligatoire au portique' : 'Facultatif';

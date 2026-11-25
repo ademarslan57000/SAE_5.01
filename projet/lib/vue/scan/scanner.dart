@@ -107,11 +107,6 @@ class _ScanScreenState extends State<ScanScreen> {
 
     _controller!.startImageStream((CameraImage image) {
       if (_isDetecting || _isSaving || !mounted) return;
-      // On analyse au plus une image toutes les 200 ms : le modèle n'a pas besoin
-      // de toutes les images de la caméra, et l'interface reste fluide.
-      final maintenant = DateTime.now();
-      if (maintenant.difference(_derniereAnalyse).inMilliseconds < 200) return;
-      _derniereAnalyse = maintenant;
       _isDetecting = true;
 
       try {
@@ -133,8 +128,6 @@ class _ScanScreenState extends State<ScanScreen> {
             _realFps = fps;
           });
         }
-      } catch (e) {
-        debugPrint('Erreur analyse image : $e');
       } finally {
         _isDetecting = false;
       }

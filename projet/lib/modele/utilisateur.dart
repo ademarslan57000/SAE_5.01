@@ -14,12 +14,13 @@ class Utilisateur {
   });
 
   factory Utilisateur.fromMap(Map<String, dynamic> map) {
+    final rawPin = map['pin_hash']?.toString().trim();
     return Utilisateur(
       id: map['id'],
       nom: map['nom'],
       prenom: map['prenom'],
       role: map['role'],
-      pin: map['pin_hash'] ?? '0000',
+      pin: (rawPin == null || rawPin.isEmpty) ? '0000' : rawPin,
     );
   }
 
