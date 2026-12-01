@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -34,7 +33,6 @@ class _ScanScreenState extends State<ScanScreen> {
 
   final TfliteService _tfliteService = TfliteService();
   bool _isDetecting = false;
-  DateTime _derniereAnalyse = DateTime.fromMillisecondsSinceEpoch(0);
   double _realFps = 0.0;
 
   List<Detection> _detections = [];
@@ -42,6 +40,8 @@ class _ScanScreenState extends State<ScanScreen> {
   bool _simulerGilet = false;
 
   final _stabilisateur = StabilisateurDecision(maxFrames: 5, minConfirmations: 3);
+
+  bool get _estAdmin => AuthService.utilisateurCourant?.role == 'admin';
 
   @override
   void initState() {
@@ -266,7 +266,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   ),
                   child: Text(
                     _tfliteService.isLoaded
-                        ? 'IA v2 • ${_realFps.toStringAsFixed(1)} FPS'
+                        ? '${_tfliteService.versionActive} • ${_realFps.toStringAsFixed(1)} FPS'
                         : 'MODE SECOURS (sans .tflite)',
                     style: TextStyle(
                       color: _tfliteService.isLoaded ? Colors.greenAccent : Colors.orangeAccent,
@@ -275,18 +275,25 @@ class _ScanScreenState extends State<ScanScreen> {
                     ),
                   ),
                 ),
-                Row(
-                  children: [
-                    _RoundButton(
-                      icon: Icons.history,
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryScreen())),
-                    ),
-                    if (_cameras.length > 1) ...[
-                      const SizedBox(width: 8),
-                      _RoundButton(icon: Icons.flip_camera_ios, onTap: _switchCamera),
+                if (_estAdmin || _cameras.length > 1)
+                  Row(
+                    children: [
+                      if (_estAdmin)
+                        _RoundButton(
+                          icon: Icons.history,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const HistoryScreen()),
+                          ),
+                        ),
+                      if (_cameras.length > 1) ...[
+                        if (_estAdmin) const SizedBox(width: 8),
+                        _RoundButton(icon: Icons.flip_camera_ios, onTap: _switchCamera),
+                      ],
                     ],
-                  ],
-                ),
+                  )
+                else
+                  const SizedBox(width: 48),
               ],
             ),
           ),
@@ -308,7 +315,6 @@ class _ScanScreenState extends State<ScanScreen> {
             right: 20,
             child: Column(
               children: [
-                // Boutons de simulation affichés uniquement si le fichier .tflite n'est pas chargé
                 if (!_tfliteService.isLoaded) ...[
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -350,8 +356,14 @@ class _ScanScreenState extends State<ScanScreen> {
                           )
                         : Icon(conforme ? Icons.check : Icons.lock_outline, color: Colors.white),
                     label: Text(
-                      _isSaving ? 'Sauvegarde...' : (conforme ? 'Valider le passage' : 'Vérifier l\'accès'),
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                      _isSaving
+                          ? 'Sauvegarde...'
+                          : (conforme ? 'Valider le passage' : 'Vérifier l\'accès'),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
                     ),
                     onPressed: _isSaving
                         ? null
@@ -363,20 +375,26 @@ class _ScanScreenState extends State<ScanScreen> {
                               String? rawPath;
 
                               try {
-                                if (!kIsWeb && _controller != null && _controller!.value.isInitialized) {
+                                if (!kIsWeb &&
+                                    _controller != null &&
+                                    _controller!.value.isInitialized) {
                                   if (_controller!.value.isStreamingImages) {
                                     await _controller!.stopImageStream();
                                   }
-                                  final photo = await _controller!.takePicture().timeout(const Duration(milliseconds: 1000));
+                                  final photo = await _controller!
+                                      .takePicture()
+                                      .timeout(const Duration(milliseconds: 1000));
                                   rawPath = photo.path;
                                 }
                               } catch (e) {
                                 debugPrint("Caméra trop lente ou erreur ignorée : $e");
                               }
 
-                              final idsRequis = widget.equipementsRequis.map((e) => e.id.toLowerCase()).toSet();
+                              final idsRequis =
+                                  widget.equipementsRequis.map((e) => e.id.toLowerCase()).toSet();
 
-                              final savedImagePath = await HistoriqueService.sauvegarderImageAvecBoites(
+                              final savedImagePath =
+                                  await HistoriqueService.sauvegarderImageAvecBoites(
                                 rawImagePath: rawPath,
                                 detections: detectionsSnapshot,
                                 idsRequis: idsRequis,
@@ -387,7 +405,7 @@ class _ScanScreenState extends State<ScanScreen> {
                                 widget.equipementsRequis,
                                 1,
                                 seuilConfiance,
-                                'model-v2-tflite',
+                                _tfliteService.versionActive,
                                 cheminImage: savedImagePath,
                                 utilisateurId: AuthService.utilisateurCourant?.id,
                               );
@@ -426,7 +444,11 @@ class _StatusCard extends StatelessWidget {
   final bool Function(Equipement) isDetected;
   final bool conforme;
 
-  const _StatusCard({required this.equipements, required this.isDetected, required this.conforme});
+  const _StatusCard({
+    required this.equipements,
+    required this.isDetected,
+    required this.conforme,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -445,7 +467,11 @@ class _StatusCard extends StatelessWidget {
                 children: [
                   const Text(
                     'ÉQUIPEMENTS REQUIS',
-                    style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   Text(
                     conforme ? 'CONFORME' : 'NON CONFORME',
@@ -466,16 +492,28 @@ class _StatusCard extends StatelessWidget {
                   return Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: active ? Colors.green.withValues(alpha: 0.25) : Colors.red.withValues(alpha: 0.2),
+                      color: active
+                          ? Colors.green.withValues(alpha: 0.25)
+                          : Colors.red.withValues(alpha: 0.2),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: active ? Colors.greenAccent : Colors.redAccent, width: 0.8),
+                      border: Border.all(
+                        color: active ? Colors.greenAccent : Colors.redAccent,
+                        width: 0.8,
+                      ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(active ? Icons.check : Icons.close, size: 13, color: active ? Colors.greenAccent : Colors.redAccent),
+                        Icon(
+                          active ? Icons.check : Icons.close,
+                          size: 13,
+                          color: active ? Colors.greenAccent : Colors.redAccent,
+                        ),
                         const SizedBox(width: 4),
-                        Text('${eq.icon} ${eq.nom}', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                        Text(
+                          '${eq.icon} ${eq.nom}',
+                          style: const TextStyle(color: Colors.white, fontSize: 12),
+                        ),
                       ],
                     ),
                   );
@@ -514,7 +552,10 @@ class _TagButton extends StatelessWidget {
     return ActionChip(
       backgroundColor: active ? Colors.white24 : Colors.black45,
       side: BorderSide(color: active ? Colors.white : Colors.white24),
-      label: Text(label, style: TextStyle(color: active ? Colors.white : Colors.white60, fontSize: 11)),
+      label: Text(
+        label,
+        style: TextStyle(color: active ? Colors.white : Colors.white60, fontSize: 11),
+      ),
       onPressed: onTap,
     );
   }

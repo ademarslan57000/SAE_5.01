@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
 import '../modele/equipement.dart';
+import '../service/auth_service.dart';
 import '../service/equipement_custom_service.dart';
+import '../service/modele_service.dart';
 import 'scan/scanner.dart';
 import 'admin/admin.dart';
+import 'statistiques/statistiques.dart';
 import 'historique/historique.dart';
 
 class NavigationScreen extends StatefulWidget {
@@ -15,8 +17,11 @@ class NavigationScreen extends StatefulWidget {
 
 class _NavigationScreenState extends State<NavigationScreen> {
   int _currentIndex = 0;
+  int _modeleReloadToken = 0;
   List<Equipement> _equipements = [];
   bool _isLoading = true;
+
+  bool get _estAdmin => AuthService.utilisateurCourant?.role == 'admin';
 
   static const Map<String, (String, String)> _labelsMetadonnees = {
     'helmet': ('Casque de chantier', '🪖'),
@@ -38,12 +43,8 @@ class _NavigationScreenState extends State<NavigationScreen> {
   Future<void> _chargerLabels() async {
     List<Equipement> liste = [];
     try {
-      final String contenu = await rootBundle.loadString('assets/labels.txt');
-      final List<String> lignes = contenu
-          .split('\n')
-          .map((l) => l.trim())
-          .where((l) => l.isNotEmpty)
-          .toList();
+      // Charge les labels depuis le modèle actif (importé ou assets/labels.txt)
+      final List<String> lignes = await ModeleService.chargerLabelsActifs();
 
       liste = lignes.map((label) {
         final meta = _labelsMetadonnees[label];
@@ -55,14 +56,13 @@ class _NavigationScreenState extends State<NavigationScreen> {
         );
       }).toList();
     } catch (e) {
-      debugPrint("labels.txt introuvable, chargement des équipements par défaut : $e");
+      debugPrint("Erreur chargement labels : $e");
       liste = [
         Equipement(id: 'helmet', nom: 'Casque de chantier', icon: '🪖', isRequired: true),
         Equipement(id: 'vest', nom: 'Gilet haute visibilité', icon: '🦺', isRequired: true),
       ];
     }
 
-    // Ajoute les équipements personnalisés enregistrés dans SQLite (ex: Masque respiratoire)
     final persos = await EquipementCustomService.chargerEquipementsPersonnalises();
     for (final p in persos) {
       if (!liste.any((e) => e.id == p.id)) {
@@ -78,6 +78,14 @@ class _NavigationScreenState extends State<NavigationScreen> {
     }
   }
 
+  /// Recharge les labels et force le ScanScreen à recharger le nouveau .tflite
+  Future<void> _rechargerApresChangementModele() async {
+    await _chargerLabels();
+    if (mounted) {
+      setState(() => _modeleReloadToken++);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -87,28 +95,37 @@ class _NavigationScreenState extends State<NavigationScreen> {
       );
     }
 
+    final equipementsRequis = _equipements.where((e) => e.isRequired).toList();
+
+    // Un ouvrier n'a accès qu'à l'écran de Scan
+    if (!_estAdmin) {
+      return ScanScreen(
+        key: ValueKey('scan_$_modeleReloadToken'),
+        equipementsRequis: equipementsRequis,
+      );
+    }
+
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
         children: [
           ScanScreen(
-            equipementsRequis: _equipements.where((e) => e.isRequired).toList(),
+            key: ValueKey('scan_$_modeleReloadToken'),
+            equipementsRequis: equipementsRequis,
           ),
           AdminConfigScreen(
             equipements: _equipements,
-            onChanged: (updatedList) {
-              setState(() {});
-            },
+            onChanged: (_) => setState(() {}),
+            onModeleChange: _rechargerApresChangementModele,
           ),
+          StatistiquesScreen(key: ValueKey('stats_$_currentIndex')),
           const HistoryScreen(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (index) {
-          setState(() {
-            _currentIndex = index;
-          });
+          setState(() => _currentIndex = index);
         },
         destinations: const [
           NavigationDestination(
@@ -122,8 +139,13 @@ class _NavigationScreenState extends State<NavigationScreen> {
             label: 'Config',
           ),
           NavigationDestination(
-            icon: Icon(Icons.bar_chart_outlined),
-            selectedIcon: Icon(Icons.bar_chart),
+            icon: Icon(Icons.insights_outlined),
+            selectedIcon: Icon(Icons.insights),
+            label: 'Stats',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.history_outlined),
+            selectedIcon: Icon(Icons.history),
             label: 'Historique',
           ),
         ],

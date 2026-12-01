@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import '../../modele/equipement.dart';
 import '../../service/auth_service.dart';
 import 'ajouter_equipement.dart';
+import 'gestion_modele.dart';
 
 class AdminConfigScreen extends StatefulWidget {
   final List<Equipement> equipements;
   final ValueChanged<List<Equipement>> onChanged;
+  final VoidCallback? onModeleChange;
 
   const AdminConfigScreen({
     super.key,
     required this.equipements,
     required this.onChanged,
+    this.onModeleChange,
   });
 
   @override
@@ -56,13 +59,33 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
     }
   }
 
+  Future<void> _ouvrirGestionModele() async {
+    if (!_estAdmin) return;
+
+    final modifie = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const GestionModeleScreen()),
+    );
+
+    if (modifie == true) {
+      widget.onModeleChange?.call();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final int requiredCount = widget.equipements.where((e) => e.isRequired).length;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Configuration du Site'),
         actions: [
+          if (_estAdmin)
+            IconButton(
+              icon: const Icon(Icons.memory),
+              tooltip: 'Remplacer le modèle IA',
+              onPressed: _ouvrirGestionModele,
+            ),
           PopupMenuButton<String>(
             tooltip: 'Actions rapides',
             onSelected: (val) {
@@ -82,7 +105,10 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
               backgroundColor: Colors.amber,
               foregroundColor: Colors.black,
               icon: const Icon(Icons.add_a_photo),
-              label: const Text('Ajouter un équipement', style: TextStyle(fontWeight: FontWeight.bold)),
+              label: const Text(
+                'Ajouter un équipement',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
             )
           : null,
       body: ListView(
@@ -118,7 +144,7 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
                     SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'Mode ouvrier : seul un administrateur peut ajouter de nouveaux équipements.',
+                        'Mode ouvrier : seul un administrateur peut ajouter des équipements ou changer le modèle IA.',
                         style: TextStyle(color: Colors.orangeAccent, fontSize: 13),
                       ),
                     ),

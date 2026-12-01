@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
 import 'package:camera/camera.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:tflite_flutter/tflite_flutter.dart';
 import '../modele/detection.dart';
+import 'modele_service.dart';
 
 class TfliteService {
   Interpreter? _interpreter;
@@ -14,8 +16,10 @@ class TfliteService {
   double _inputScale = 1.0 / 255.0;
   int _inputZeroPoint = 0;
   bool _isLoaded = false;
+  String _versionActive = 'v2-assets';
 
   bool get isLoaded => _isLoaded;
+  String get versionActive => _versionActive;
 
   static const Map<String, String> _nomsAffichage = {
     'helmet': 'Casque',
@@ -29,13 +33,32 @@ class TfliteService {
     'person': 'Personne',
   };
 
+  /// Charge le modèle actif importé depuis SQLite/stockage local, ou le modèle intégré aux assets par défaut
   Future<bool> chargerModele({
     String modelAsset = 'assets/model_v2.tflite',
     String labelsAsset = 'assets/labels.txt',
   }) async {
     try {
+      _interpreter?.close();
+      _interpreter = null;
+      _isLoaded = false;
+
       final options = InterpreterOptions()..threads = 4;
-      _interpreter = await Interpreter.fromAsset(modelAsset, options: options);
+      final modeleImporte = await ModeleService.getModeleActif();
+
+      String contenuLabels;
+      if (modeleImporte != null) {
+        _interpreter = Interpreter.fromFile(
+          File(modeleImporte.fichierTflite),
+          options: options,
+        );
+        contenuLabels = await File(modeleImporte.fichierLabels).readAsString();
+        _versionActive = modeleImporte.version;
+      } else {
+        _interpreter = await Interpreter.fromAsset(modelAsset, options: options);
+        contenuLabels = await rootBundle.loadString(labelsAsset);
+        _versionActive = 'v2-assets';
+      }
 
       final inputTensor = _interpreter!.getInputTensor(0);
       _inputSize = inputTensor.shape[1];
@@ -45,7 +68,6 @@ class TfliteService {
 
       final outTensor = _interpreter!.getOutputTensor(0);
 
-      final contenuLabels = await rootBundle.loadString(labelsAsset);
       _labels = contenuLabels
           .split('\n')
           .map((l) => l.trim().toLowerCase())
@@ -54,8 +76,10 @@ class TfliteService {
 
       _isLoaded = true;
       debugPrint(
-        'TFLite chargé | Entrée: ${_inputSize}x$_inputSize ($_inputType, scale=$_inputScale, zp=$_inputZeroPoint) '
-        '| Sortie: ${outTensor.shape} (${outTensor.type}, scale=${outTensor.params.scale}, zp=${outTensor.params.zeroPoint})',
+        'TFLite [$_versionActive] chargé | Entrée: ${_inputSize}x$_inputSize '
+        '($_inputType, scale=$_inputScale, zp=$_inputZeroPoint) '
+        '| Sortie: ${outTensor.shape} (${outTensor.type}, scale=${outTensor.params.scale}, zp=${outTensor.params.zeroPoint}) '
+        '| Classes: $_labels',
       );
       return true;
     } catch (e) {
@@ -129,7 +153,7 @@ class TfliteService {
     }
   }
 
-  /// Exécute le modèle pour une sortie YOLO unique (int8, uint8 ou float32) et renvoie une matrice [dim1][dim2] en double
+  /// Exécute le modèle pour une sortie YOLO unique (int8, uint8 ou float32)
   List<List<double>> _executerSortieUnique(
     Object input,
     List<int> shape,
@@ -216,7 +240,7 @@ class TfliteService {
       }
     }
 
-    List<int> pixelQuant(int tx, int ty) {
+    (int, int, int) lireRgb(int tx, int ty) {
       int rx = (tx * rotW) ~/ _inputSize;
       final int ry = (ty * rotH) ~/ _inputSize;
       if (isFrontCamera) rx = rotW - 1 - rx;
@@ -240,75 +264,36 @@ class TfliteService {
       srcX = srcX.clamp(0, camW - 1);
       srcY = srcY.clamp(0, camH - 1);
 
-      int r, g, b;
       if (isYuv) {
         final int yVal = yPlane[srcY * yRowStride + srcX];
         final int uvIdx = (srcY >> 1) * uvRowStride + (srcX >> 1) * uvPixelStride;
         final int uVal = uPlane[uvIdx];
         final int vVal = vPlane[uvIdx];
 
-        r = (yVal + 1.370705 * (vVal - 128)).round().clamp(0, 255);
-        g = (yVal - 0.337633 * (uVal - 128) - 0.698001 * (vVal - 128)).round().clamp(0, 255);
-        b = (yVal + 1.732446 * (uVal - 128)).round().clamp(0, 255);
+        final int r = (yVal + 1.370705 * (vVal - 128)).round().clamp(0, 255);
+        final int g = (yVal - 0.337633 * (uVal - 128) - 0.698001 * (vVal - 128))
+            .round()
+            .clamp(0, 255);
+        final int b = (yVal + 1.732446 * (uVal - 128)).round().clamp(0, 255);
+        return (r, g, b);
       } else {
         final int offset = srcY * yRowStride + srcX * 4;
-        b = yPlane[offset];
-        g = yPlane[offset + 1];
-        r = yPlane[offset + 2];
+        return (yPlane[offset + 2], yPlane[offset + 1], yPlane[offset]);
       }
-
-      return [quantizeChannel(r), quantizeChannel(g), quantizeChannel(b)];
-    }
-
-    List<double> pixelFloat(int tx, int ty) {
-      int rx = (tx * rotW) ~/ _inputSize;
-      final int ry = (ty * rotH) ~/ _inputSize;
-      if (isFrontCamera) rx = rotW - 1 - rx;
-
-      int srcX;
-      int srcY;
-      if (sensorOrientation == 90) {
-        srcX = ry;
-        srcY = camH - 1 - rx;
-      } else if (sensorOrientation == 270) {
-        srcX = camW - 1 - ry;
-        srcY = rx;
-      } else if (sensorOrientation == 180) {
-        srcX = camW - 1 - rx;
-        srcY = camH - 1 - ry;
-      } else {
-        srcX = rx;
-        srcY = ry;
-      }
-
-      srcX = srcX.clamp(0, camW - 1);
-      srcY = srcY.clamp(0, camH - 1);
-
-      int r, g, b;
-      if (isYuv) {
-        final int yVal = yPlane[srcY * yRowStride + srcX];
-        final int uvIdx = (srcY >> 1) * uvRowStride + (srcX >> 1) * uvPixelStride;
-        final int uVal = uPlane[uvIdx];
-        final int vVal = vPlane[uvIdx];
-
-        r = (yVal + 1.370705 * (vVal - 128)).round().clamp(0, 255);
-        g = (yVal - 0.337633 * (uVal - 128) - 0.698001 * (vVal - 128)).round().clamp(0, 255);
-        b = (yVal + 1.732446 * (uVal - 128)).round().clamp(0, 255);
-      } else {
-        final int offset = srcY * yRowStride + srcX * 4;
-        b = yPlane[offset];
-        g = yPlane[offset + 1];
-        r = yPlane[offset + 2];
-      }
-
-      return [r / 255.0, g / 255.0, b / 255.0];
     }
 
     if (isQuant) {
       return [
         List.generate(
           _inputSize,
-          (ty) => List.generate(_inputSize, (tx) => pixelQuant(tx, ty), growable: false),
+          (ty) => List.generate(
+            _inputSize,
+            (tx) {
+              final (r, g, b) = lireRgb(tx, ty);
+              return [quantizeChannel(r), quantizeChannel(g), quantizeChannel(b)];
+            },
+            growable: false,
+          ),
           growable: false,
         ),
       ];
@@ -316,7 +301,14 @@ class TfliteService {
       return [
         List.generate(
           _inputSize,
-          (ty) => List.generate(_inputSize, (tx) => pixelFloat(tx, ty), growable: false),
+          (ty) => List.generate(
+            _inputSize,
+            (tx) {
+              final (r, g, b) = lireRgb(tx, ty);
+              return [r / 255.0, g / 255.0, b / 255.0];
+            },
+            growable: false,
+          ),
           growable: false,
         ),
       ];
