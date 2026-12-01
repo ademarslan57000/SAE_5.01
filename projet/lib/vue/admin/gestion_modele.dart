@@ -46,11 +46,10 @@ class _GestionModeleScreenState extends State<GestionModeleScreen> {
   }
 
   Future<void> _choisirTflite() async {
-    // FileType.any évite le blocage Android qui ne connaît pas le type MIME .tflite
-    final res = await FilePicker.platform.pickFiles(type: FileType.any);
-    if (res == null || res.files.single.path == null) return;
+    final files = await FilePicker.pickFiles();
+    if (files.isEmpty || files.first.path == null) return;
 
-    final path = res.files.single.path!;
+    final path = files.first.path!;
     if (!path.toLowerCase().endsWith('.tflite')) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -66,10 +65,10 @@ class _GestionModeleScreenState extends State<GestionModeleScreen> {
   }
 
   Future<void> _choisirLabels() async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.any);
-    if (res == null || res.files.single.path == null) return;
+    final files = await FilePicker.pickFiles();
+    if (files.isEmpty || files.first.path == null) return;
 
-    final path = res.files.single.path!;
+    final path = files.first.path!;
     if (!path.toLowerCase().endsWith('.txt')) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
