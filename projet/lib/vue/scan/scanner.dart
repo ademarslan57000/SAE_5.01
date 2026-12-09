@@ -8,6 +8,7 @@ import '../../service/decision_service.dart';
 import '../../service/historique_service.dart';
 import '../../service/auth_service.dart';
 import '../../service/tflite_service.dart';
+import '../../service/scanner_qualite_service.dart';
 import '../accueil.dart';
 import '../historique/historique.dart';
 import 'detection_overlay.dart';
@@ -36,6 +37,7 @@ class _ScanScreenState extends State<ScanScreen> {
   double _realFps = 0.0;
 
   List<Detection> _detections = [];
+  DiagnosticScan _diagnostic = const DiagnosticScan(erreur: TypeErreurScan.aucune);
   bool _simulerCasque = false;
   bool _simulerGilet = false;
 
@@ -76,7 +78,7 @@ class _ScanScreenState extends State<ScanScreen> {
 
       _controller = CameraController(
         _cameras[_camIndex],
-        ResolutionPreset.medium,
+        ResolutionPreset.low,
         enableAudio: false,
         imageFormatGroup: ImageFormatGroup.yuv420,
       );
@@ -119,12 +121,19 @@ class _ScanScreenState extends State<ScanScreen> {
         );
         sw.stop();
 
+        final diag = ScannerQualiteService.analyser(
+          cameraImage: image,
+          detections: resultats,
+          modeleDetectePersonne: _tfliteService.detecteClassePersonne,
+        );
+
         if (mounted) {
           final double fps = sw.elapsedMilliseconds > 0
               ? (1000.0 / sw.elapsedMilliseconds).clamp(1.0, 60.0)
               : 30.0;
           setState(() {
             _detections = resultats;
+            _diagnostic = diag;
             _realFps = fps;
           });
         }
@@ -171,6 +180,11 @@ class _ScanScreenState extends State<ScanScreen> {
           ),
       ];
 
+      _diagnostic = ScannerQualiteService.analyser(
+        detections: _detections,
+        modeleDetectePersonne: false,
+      );
+
       for (int i = 0; i < 3; i++) {
         _stabilisateur.deciderStable(_detections, widget.equipementsRequis);
       }
@@ -203,7 +217,9 @@ class _ScanScreenState extends State<ScanScreen> {
     }
 
     final resultat = _stabilisateur.deciderStable(_detections, widget.equipementsRequis);
-    final bool conforme = widget.equipementsRequis.isNotEmpty && resultat.accesAutorise;
+    final bool conforme = _diagnostic.estValide &&
+        widget.equipementsRequis.isNotEmpty &&
+        resultat.accesAutorise;
     bool isDetectedStable(Equipement eq) => resultat.detectes.containsKey(eq.id);
 
     return Scaffold(
@@ -308,6 +324,14 @@ class _ScanScreenState extends State<ScanScreen> {
               conforme: conforme,
             ),
           ),
+
+          if (!_diagnostic.estValide && _tfliteService.isLoaded)
+            Positioned(
+              bottom: 92,
+              left: 20,
+              right: 20,
+              child: _BannerErreurScan(diagnostic: _diagnostic),
+            ),
 
           Positioned(
             bottom: 24,
@@ -429,6 +453,63 @@ class _ScanScreenState extends State<ScanScreen> {
                             }
                           },
                   ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BannerErreurScan extends StatelessWidget {
+  final DiagnosticScan diagnostic;
+  const _BannerErreurScan({required this.diagnostic});
+
+  IconData get _icone {
+    switch (diagnostic.erreur) {
+      case TypeErreurScan.imageSombre:
+        return Icons.brightness_low;
+      case TypeErreurScan.personneAbsente:
+        return Icons.person_off;
+      case TypeErreurScan.plusieursPersonnes:
+        return Icons.groups;
+      case TypeErreurScan.aucune:
+        return Icons.check_circle;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.red.shade900.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.redAccent, width: 1.2),
+      ),
+      child: Row(
+        children: [
+          Icon(_icone, color: Colors.amberAccent, size: 28),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  diagnostic.titre,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  diagnostic.message,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
               ],
             ),
