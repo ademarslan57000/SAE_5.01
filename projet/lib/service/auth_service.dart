@@ -77,12 +77,26 @@ class AuthService {
     return null;
   }
 
+  /// Vrai si [pin] est celui d'un administrateur actif de [comptes].
+  static bool pinAdminValide(List<Utilisateur> comptes, String pin) {
+    return comptes.any((c) => c.role == 'admin' && c.pin == pin.trim());
+  }
+
+  /// Crée un compte. Un compte 'admin' ne peut être créé qu'avec le PIN d'un
+  /// administrateur existant ([pinAdminAutorisation]) ; sinon une exception est levée.
   static Future<void> inscrireUtilisateur({
     required String nom,
     required String prenom,
     required String role,
     required String pin,
+    String? pinAdminAutorisation,
   }) async {
+    if (role == 'admin') {
+      final comptes = await getComptes();
+      if (!pinAdminValide(comptes, pinAdminAutorisation ?? '')) {
+        throw Exception("Création d'un administrateur non autorisée.");
+      }
+    }
     final db = await BaseDonnees.instance;
     await db.insert('utilisateur', {
       'nom': nom.trim(),

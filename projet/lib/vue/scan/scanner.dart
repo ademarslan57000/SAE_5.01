@@ -38,8 +38,6 @@ class _ScanScreenState extends State<ScanScreen> {
 
   List<Detection> _detections = [];
   DiagnosticScan _diagnostic = const DiagnosticScan(erreur: TypeErreurScan.aucune);
-  bool _simulerCasque = false;
-  bool _simulerGilet = false;
 
   final _stabilisateur = StabilisateurDecision(maxFrames: 5, minConfirmations: 3);
 
@@ -159,36 +157,6 @@ class _ScanScreenState extends State<ScanScreen> {
     });
 
     _initCamera();
-  }
-
-  void _updateSimulations() {
-    setState(() {
-      _detections = [
-        if (_simulerCasque)
-          Detection(
-            idEquipement: 'helmet',
-            label: 'Casque',
-            confidence: 0.94,
-            boundingBox: const Rect.fromLTWH(0.32, 0.16, 0.36, 0.18),
-          ),
-        if (_simulerGilet)
-          Detection(
-            idEquipement: 'vest',
-            label: 'Gilet HV',
-            confidence: 0.91,
-            boundingBox: const Rect.fromLTWH(0.26, 0.38, 0.48, 0.32),
-          ),
-      ];
-
-      _diagnostic = ScannerQualiteService.analyser(
-        detections: _detections,
-        modeleDetectePersonne: false,
-      );
-
-      for (int i = 0; i < 3; i++) {
-        _stabilisateur.deciderStable(_detections, widget.equipementsRequis);
-      }
-    });
   }
 
   @override
@@ -340,27 +308,14 @@ class _ScanScreenState extends State<ScanScreen> {
             child: Column(
               children: [
                 if (!_tfliteService.isLoaded) ...[
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _TagButton(
-                        label: 'Casque',
-                        active: _simulerCasque,
-                        onTap: () {
-                          _simulerCasque = !_simulerCasque;
-                          _updateSimulations();
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      _TagButton(
-                        label: 'Gilet',
-                        active: _simulerGilet,
-                        onTap: () {
-                          _simulerGilet = !_simulerGilet;
-                          _updateSimulations();
-                        },
-                      ),
-                    ],
+                  const Text(
+                    'Modèle IA indisponible : aucun contrôle possible.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.orangeAccent,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   const SizedBox(height: 12),
                 ],
@@ -389,7 +344,7 @@ class _ScanScreenState extends State<ScanScreen> {
                         color: Colors.white,
                       ),
                     ),
-                    onPressed: _isSaving
+                    onPressed: (_isSaving || !_tfliteService.isLoaded)
                         ? null
                         : () async {
                             setState(() => _isSaving = true);
@@ -622,25 +577,6 @@ class _RoundButton extends StatelessWidget {
   }
 }
 
-class _TagButton extends StatelessWidget {
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-  const _TagButton({required this.label, required this.active, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return ActionChip(
-      backgroundColor: active ? Colors.white24 : Colors.black45,
-      side: BorderSide(color: active ? Colors.white : Colors.white24),
-      label: Text(
-        label,
-        style: TextStyle(color: active ? Colors.white : Colors.white60, fontSize: 11),
-      ),
-      onPressed: onTap,
-    );
-  }
-}
 
 class _ViseurPainter extends CustomPainter {
   final Color color;

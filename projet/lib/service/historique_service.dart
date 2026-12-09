@@ -2,6 +2,7 @@ import 'dart:core';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 import 'base_donnees.dart';
 import '../modele/decision.dart';
 import '../modele/detection.dart';
@@ -108,16 +109,39 @@ class HistoriqueService {
 
       for (final e in equipementsRequis) {
         final detection = resultat.detectes[e.id];
-        
+
+        // Les équipements de base n'ont pas d'idBase en mémoire : on retrouve
+        // (ou on crée) leur ligne en base grâce à leur code de classe.
+        final int equipementId = e.idBase ?? await _idEquipement(txn, e);
+
         await txn.insert('scan_equipement', {
           'scan_id': scanId,
-          'equipement_id': e.idBase ?? 1, 
+          'equipement_id': equipementId,
           'detecte': detection != null ? 1 : 0,
           'confiance': detection?.confidence,
         });
       }
     });
     refreshNotifier.value++;
+  }
+
+  static Future<int> _idEquipement(DatabaseExecutor db, Equipement e) async {
+    final rows = await db.query(
+      'equipement',
+      columns: ['id'],
+      where: 'code_classe = ?',
+      whereArgs: [e.id],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) return rows.first['id'] as int;
+
+    return db.insert('equipement', {
+      'code_classe': e.id,
+      'nom_affiche': e.nom,
+      'icone': e.icon,
+      'personnalise': e.personnalise ? 1 : 0,
+      'detectable': 1,
+    });
   }
 
   static Future<List> listerPassages() async {

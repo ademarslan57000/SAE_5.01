@@ -24,6 +24,7 @@ class _AccueilScreenState extends State<AccueilScreen> {
   final TextEditingController _nomController = TextEditingController();
   final TextEditingController _prenomController = TextEditingController();
   final TextEditingController _pinRegisterController = TextEditingController();
+  final TextEditingController _pinAdminController = TextEditingController();
   String _roleSelectionne = 'ouvrier';
 
   @override
@@ -121,12 +122,15 @@ class _AccueilScreenState extends State<AccueilScreen> {
             prenom: prenomSaisi,
             role: _roleSelectionne,
             pin: pinSaisi,
+            pinAdminAutorisation: _pinAdminController.text,
           );
         }
 
         _nomController.clear();
         _prenomController.clear();
         _pinRegisterController.clear();
+        _pinAdminController.clear();
+        _roleSelectionne = 'ouvrier';
         _pinLoginController.clear();
 
         await _chargerComptesRobustes(nomASelectionner: nomCompletCree);
@@ -146,7 +150,15 @@ class _AccueilScreenState extends State<AccueilScreen> {
         }
       } catch (e) {
         debugPrint("Erreur inscription : $e");
-        if (mounted) setState(() => _isLoading = false);
+        if (mounted) {
+          setState(() => _isLoading = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text("Impossible de créer le compte (autorisation administrateur refusée ?)."),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
       }
     }
   }
@@ -157,6 +169,7 @@ class _AccueilScreenState extends State<AccueilScreen> {
     _nomController.dispose();
     _prenomController.dispose();
     _pinRegisterController.dispose();
+    _pinAdminController.dispose();
     super.dispose();
   }
 
@@ -283,8 +296,31 @@ class _AccueilScreenState extends State<AccueilScreen> {
               DropdownMenuItem(value: 'ouvrier', child: Text('Ouvrier')),
               DropdownMenuItem(value: 'admin', child: Text('Administrateur / Chef')),
             ],
-            onChanged: (val) => setState(() => _roleSelectionne = val!),
+            onChanged: (val) => setState(() {
+              _roleSelectionne = val!;
+              _pinAdminController.clear();
+            }),
           ),
+          // Créer un administrateur exige le PIN d'un administrateur existant
+          if (_roleSelectionne == 'admin') ...[
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _pinAdminController,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              maxLength: 4,
+              decoration: InputDecoration(
+                labelText: "PIN d'un administrateur existant",
+                helperText: 'Nécessaire pour créer un compte administrateur',
+                prefixIcon: const Icon(Icons.admin_panel_settings),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                counterText: "",
+              ),
+              validator: (val) => AuthService.pinAdminValide(_comptes, val ?? '')
+                  ? null
+                  : 'PIN administrateur incorrect',
+            ),
+          ],
           const SizedBox(height: 16),
           TextFormField(
             controller: _pinRegisterController,
