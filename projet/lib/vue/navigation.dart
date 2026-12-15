@@ -112,6 +112,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ScanScreen(
             key: ValueKey('scan_$_modeleReloadToken'),
             equipementsRequis: equipementsRequis,
+            actif: _currentIndex == 0,
           ),
           AdminConfigScreen(
             equipements: _equipements,

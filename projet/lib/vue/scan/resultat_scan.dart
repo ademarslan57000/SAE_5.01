@@ -4,21 +4,22 @@ import 'package:flutter/material.dart';
 import '../../modele/equipement.dart';
 import '../../modele/detection.dart';
 import '../../modele/decision.dart';
-import '../../service/decision_service.dart';
 
 class ResultatScanScreen extends StatelessWidget {
   final List<Equipement> equipementsRequis;
-  final List<Detection> detections;
+
+  //décision déjà prise par le scanner (stabilisée sur plusieurs images) :
+  //c'est la même que celle enregistrée dans l'historique.
+  final ResultatDecision decision;
 
   const ResultatScanScreen({
     super.key,
     required this.equipementsRequis,
-    required this.detections,
+    required this.decision,
   });
 
   @override
   Widget build(BuildContext context) {
-    final ResultatDecision decision = decider(detections, equipementsRequis);
     final Map<String, Detection> mapDetections = decision.detectes;
     final List<Equipement> manquants = decision.manquants;
     final bool accesAutorise = decision.accesAutorise;

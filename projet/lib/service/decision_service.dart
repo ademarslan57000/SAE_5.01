@@ -41,10 +41,13 @@ class StabilisateurDecision {
   final int minConfirmations;
   
   //historique des détections retenues pour les dernières frames
-  final buffer = [];
+  final List<Map<String, Detection>> _buffer = [];
 
   //par défaut : on analyse sur 5 images, il faut que l'EPI soit vu sur au moins 3 d'entre elles.
   StabilisateurDecision({this.maxFrames = 5, this.minConfirmations = 3});
+
+  //oublie les images précédentes (à appeler quand une nouvelle personne se présente).
+  void reinitialiser() => _buffer.clear();
 
   ResultatDecision deciderStable(
     List<Detection> detections,
@@ -55,9 +58,9 @@ class StabilisateurDecision {
     final retenues = detectionsValides(detections, seuil: seuil);
 
     //mettre à jour le buffer (ajouter la nouvelle, supprimer la plus ancienne)
-    buffer.add(retenues);
-    if (buffer.length > maxFrames) {
-      buffer.removeAt(0);
+    _buffer.add(retenues);
+    if (_buffer.length > maxFrames) {
+      _buffer.removeAt(0);
     }
 
     //calculer le consensus sur l'ensemble du buffer
@@ -67,7 +70,7 @@ class StabilisateurDecision {
       int apparitions = 0;
       Detection? derniereDetection;
 
-      for (var frame in buffer) {
+      for (var frame in _buffer) {
         if (frame.containsKey(equipement.id)) {
           apparitions++;
           derniereDetection = frame[equipement.id]; //on garde la dernière

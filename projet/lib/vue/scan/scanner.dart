@@ -1,7 +1,7 @@
-import 'dart:ui';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
+import '../../modele/decision.dart';
 import '../../modele/equipement.dart';
 import '../../modele/detection.dart';
 import '../../service/decision_service.dart';
@@ -13,23 +13,33 @@ import '../accueil.dart';
 import '../historique/historique.dart';
 import 'detection_overlay.dart';
 import 'resultat_scan.dart';
+import 'widgets_scan.dart';
 
 class ScanScreen extends StatefulWidget {
   final List<CameraDescription>? cameras;
   final List<Equipement> equipementsRequis;
 
-  const ScanScreen({super.key, this.cameras, required this.equipementsRequis});
+  //faux quand l'écran n'est pas visible (autre onglet) : la caméra n'est alors pas analysée
+  final bool actif;
+
+  const ScanScreen({
+    super.key,
+    this.cameras,
+    required this.equipementsRequis,
+    this.actif = true,
+  });
 
   @override
   State<ScanScreen> createState() => _ScanScreenState();
 }
 
-class _ScanScreenState extends State<ScanScreen> {
+class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   CameraController? _controller;
   List<CameraDescription> _cameras = [];
   int _camIndex = 0;
   bool _isReady = false;
   bool _isSaving = false;
+  bool _appAuPremierPlan = true;
   String? _error;
 
   final TfliteService _tfliteService = TfliteService();
@@ -41,12 +51,29 @@ class _ScanScreenState extends State<ScanScreen> {
 
   final _stabilisateur = StabilisateurDecision(maxFrames: 5, minConfirmations: 3);
 
+  //dernière décision stabilisée : mise à jour une seule fois par image analysée
+  //(et non à chaque reconstruction de l'écran).
+  ResultatDecision? _decision;
+
   bool get _estAdmin => AuthService.utilisateurCourant?.role == 'admin';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initTout();
+  }
+
+  @override
+  void didUpdateWidget(ScanScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.actif != widget.actif) _synchroniserFlux();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appAuPremierPlan = state == AppLifecycleState.resumed;
+    _synchroniserFlux();
   }
 
   Future<void> _initTout() async {
@@ -91,7 +118,7 @@ class _ScanScreenState extends State<ScanScreen> {
           _isReady = true;
           _error = null;
         });
-        _demarrerFluxIA();
+        _synchroniserFlux();
       }
     } on CameraException catch (e) {
       if (mounted) setState(() => _error = "Erreur caméra : ${e.description}");
@@ -131,6 +158,7 @@ class _ScanScreenState extends State<ScanScreen> {
               : 30.0;
           setState(() {
             _detections = resultats;
+            _decision = _stabilisateur.deciderStable(resultats, widget.equipementsRequis);
             _diagnostic = diag;
             _realFps = fps;
           });
@@ -139,6 +167,101 @@ class _ScanScreenState extends State<ScanScreen> {
         _isDetecting = false;
       }
     });
+  }
+
+  bool get _doitAnalyser => widget.actif && _appAuPremierPlan;
+
+  //le flux d'analyse ne tourne que si l'onglet Scan est visible et l'application au premier plan
+  Future<void> _synchroniserFlux() async {
+    final controller = _controller;
+    if (kIsWeb || controller == null || !controller.value.isInitialized) return;
+
+    if (_doitAnalyser) {
+      _demarrerFluxIA();
+      return;
+    }
+    if (!controller.value.isStreamingImages) return;
+
+    try {
+      await controller.stopImageStream();
+    } catch (e) {
+      debugPrint("Arrêt du flux caméra ignoré : $e");
+    }
+    if (!mounted) return;
+    setState(_reinitialiserAnalyse);
+
+    //l'état voulu a pu changer pendant l'arrêt (retour sur l'onglet, retour au premier plan)
+    if (_doitAnalyser) _demarrerFluxIA();
+  }
+
+  //repart d'une analyse vierge (nouvelle personne, ou reprise après une pause)
+  void _reinitialiserAnalyse() {
+    _stabilisateur.reinitialiser();
+    _detections = [];
+    _decision = null;
+    _diagnostic = const DiagnosticScan(erreur: TypeErreurScan.aucune);
+  }
+
+  //décision en cours ; avant la première image analysée, tout est considéré manquant
+  ResultatDecision get _decisionCourante =>
+      _decision ?? ResultatDecision(detectes: const {}, manquants: widget.equipementsRequis);
+
+  //photo prise sans interrompre le flux d'analyse, pour rester au plus près des boîtes enregistrées
+  Future<String?> _prendrePhoto() async {
+    final controller = _controller;
+    if (kIsWeb || controller == null || !controller.value.isInitialized) return null;
+
+    try {
+      final photo = await controller.takePicture().timeout(const Duration(milliseconds: 1000));
+      return photo.path;
+    } catch (e) {
+      debugPrint("Caméra trop lente ou erreur ignorée : $e");
+      return null;
+    }
+  }
+
+  Future<void> _validerPassage() async {
+    //décision et boîtes figées à l'instant du clic, photo prise aussitôt après :
+    //les trois décrivent la même scène.
+    final decision = _decisionCourante;
+    final detections = List<Detection>.from(_detections);
+    setState(() => _isSaving = true);
+
+    try {
+      final photo = await _prendrePhoto();
+
+      final cheminImage = await HistoriqueService.sauvegarderImageAvecBoites(
+        rawImagePath: photo,
+        detections: detections,
+        idsRequis: widget.equipementsRequis.map((e) => e.id.toLowerCase()).toSet(),
+      );
+
+      await HistoriqueService.enregistrerPassage(
+        decision,
+        widget.equipementsRequis,
+        1,
+        seuilConfiance,
+        _tfliteService.versionActive,
+        cheminImage: cheminImage,
+        utilisateurId: AuthService.utilisateurCourant?.id,
+      );
+
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ResultatScanScreen(
+            equipementsRequis: widget.equipementsRequis,
+            decision: decision,
+          ),
+        ),
+      );
+      if (mounted) setState(_reinitialiserAnalyse);
+    } catch (e) {
+      debugPrint("Erreur de sauvegarde : $e");
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   void _switchCamera() {
@@ -161,6 +284,7 @@ class _ScanScreenState extends State<ScanScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_controller != null && _controller!.value.isStreamingImages) {
       _controller!.stopImageStream();
     }
@@ -184,7 +308,7 @@ class _ScanScreenState extends State<ScanScreen> {
       );
     }
 
-    final resultat = _stabilisateur.deciderStable(_detections, widget.equipementsRequis);
+    final resultat = _decisionCourante;
     final bool conforme = _diagnostic.estValide &&
         widget.equipementsRequis.isNotEmpty &&
         resultat.accesAutorise;
@@ -214,7 +338,7 @@ class _ScanScreenState extends State<ScanScreen> {
                 width: MediaQuery.of(context).size.width * 0.75,
                 height: MediaQuery.of(context).size.height * 0.55,
                 child: CustomPaint(
-                  painter: _ViseurPainter(conforme ? Colors.greenAccent : Colors.white38),
+                  painter: ViseurPainter(conforme ? Colors.greenAccent : Colors.white38),
                 ),
               ),
             ),
@@ -227,7 +351,7 @@ class _ScanScreenState extends State<ScanScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                _RoundButton(
+                BoutonRond(
                   icon: Icons.arrow_back,
                   onTap: () {
                     AuthService.utilisateurCourant = null;
@@ -263,7 +387,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   Row(
                     children: [
                       if (_estAdmin)
-                        _RoundButton(
+                        BoutonRond(
                           icon: Icons.history,
                           onTap: () => Navigator.push(
                             context,
@@ -272,7 +396,7 @@ class _ScanScreenState extends State<ScanScreen> {
                         ),
                       if (_cameras.length > 1) ...[
                         if (_estAdmin) const SizedBox(width: 8),
-                        _RoundButton(icon: Icons.flip_camera_ios, onTap: _switchCamera),
+                        BoutonRond(icon: Icons.flip_camera_ios, onTap: _switchCamera),
                       ],
                     ],
                   )
@@ -286,7 +410,7 @@ class _ScanScreenState extends State<ScanScreen> {
             top: MediaQuery.of(context).padding.top + 65,
             left: 16,
             right: 16,
-            child: _StatusCard(
+            child: CarteStatutEpi(
               equipements: widget.equipementsRequis,
               isDetected: isDetectedStable,
               conforme: conforme,
@@ -298,7 +422,7 @@ class _ScanScreenState extends State<ScanScreen> {
               bottom: 92,
               left: 20,
               right: 20,
-              child: _BannerErreurScan(diagnostic: _diagnostic),
+              child: BanniereErreurScan(diagnostic: _diagnostic),
             ),
 
           Positioned(
@@ -344,69 +468,7 @@ class _ScanScreenState extends State<ScanScreen> {
                         color: Colors.white,
                       ),
                     ),
-                    onPressed: (_isSaving || !_tfliteService.isLoaded)
-                        ? null
-                        : () async {
-                            setState(() => _isSaving = true);
-                            final detectionsSnapshot = List<Detection>.from(_detections);
-
-                            try {
-                              String? rawPath;
-
-                              try {
-                                if (!kIsWeb &&
-                                    _controller != null &&
-                                    _controller!.value.isInitialized) {
-                                  if (_controller!.value.isStreamingImages) {
-                                    await _controller!.stopImageStream();
-                                  }
-                                  final photo = await _controller!
-                                      .takePicture()
-                                      .timeout(const Duration(milliseconds: 1000));
-                                  rawPath = photo.path;
-                                }
-                              } catch (e) {
-                                debugPrint("Caméra trop lente ou erreur ignorée : $e");
-                              }
-
-                              final idsRequis =
-                                  widget.equipementsRequis.map((e) => e.id.toLowerCase()).toSet();
-
-                              final savedImagePath =
-                                  await HistoriqueService.sauvegarderImageAvecBoites(
-                                rawImagePath: rawPath,
-                                detections: detectionsSnapshot,
-                                idsRequis: idsRequis,
-                              );
-
-                              await HistoriqueService.enregistrerPassage(
-                                resultat,
-                                widget.equipementsRequis,
-                                1,
-                                seuilConfiance,
-                                _tfliteService.versionActive,
-                                cheminImage: savedImagePath,
-                                utilisateurId: AuthService.utilisateurCourant?.id,
-                              );
-
-                              if (mounted) {
-                                await Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => ResultatScanScreen(
-                                      equipementsRequis: widget.equipementsRequis,
-                                      detections: detectionsSnapshot,
-                                    ),
-                                  ),
-                                );
-                                _demarrerFluxIA();
-                              }
-                            } catch (e) {
-                              debugPrint("Erreur de sauvegarde : $e");
-                            } finally {
-                              if (mounted) setState(() => _isSaving = false);
-                            }
-                          },
+                    onPressed: (_isSaving || !_tfliteService.isLoaded) ? null : _validerPassage,
                   ),
                 ),
               ],
@@ -416,189 +478,4 @@ class _ScanScreenState extends State<ScanScreen> {
       ),
     );
   }
-}
-
-class _BannerErreurScan extends StatelessWidget {
-  final DiagnosticScan diagnostic;
-  const _BannerErreurScan({required this.diagnostic});
-
-  IconData get _icone {
-    switch (diagnostic.erreur) {
-      case TypeErreurScan.imageSombre:
-        return Icons.brightness_low;
-      case TypeErreurScan.personneAbsente:
-        return Icons.person_off;
-      case TypeErreurScan.plusieursPersonnes:
-        return Icons.groups;
-      case TypeErreurScan.aucune:
-        return Icons.check_circle;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.red.shade900.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.redAccent, width: 1.2),
-      ),
-      child: Row(
-        children: [
-          Icon(_icone, color: Colors.amberAccent, size: 28),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  diagnostic.titre,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  diagnostic.message,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatusCard extends StatelessWidget {
-  final List<Equipement> equipements;
-  final bool Function(Equipement) isDetected;
-  final bool conforme;
-
-  const _StatusCard({
-    required this.equipements,
-    required this.isDetected,
-    required this.conforme,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          color: Colors.black38,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'ÉQUIPEMENTS REQUIS',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  Text(
-                    conforme ? 'CONFORME' : 'NON CONFORME',
-                    style: TextStyle(
-                      color: conforme ? Colors.greenAccent : Colors.orangeAccent,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: equipements.map((eq) {
-                  final active = isDetected(eq);
-                  return Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? Colors.green.withValues(alpha: 0.25)
-                          : Colors.red.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: active ? Colors.greenAccent : Colors.redAccent,
-                        width: 0.8,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          active ? Icons.check : Icons.close,
-                          size: 13,
-                          color: active ? Colors.greenAccent : Colors.redAccent,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${eq.icon} ${eq.nom}',
-                          style: const TextStyle(color: Colors.white, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RoundButton extends StatelessWidget {
-  final IconData icon;
-  final VoidCallback onTap;
-  const _RoundButton({required this.icon, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(color: Colors.black38, shape: BoxShape.circle),
-      child: IconButton(icon: Icon(icon, color: Colors.white, size: 20), onPressed: onTap),
-    );
-  }
-}
-
-
-class _ViseurPainter extends CustomPainter {
-  final Color color;
-  _ViseurPainter(this.color);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke;
-    const l = 24.0;
-    canvas.drawLine(Offset.zero, const Offset(l, 0), p);
-    canvas.drawLine(Offset.zero, const Offset(0, l), p);
-    canvas.drawLine(Offset(size.width, 0), Offset(size.width - l, 0), p);
-    canvas.drawLine(Offset(size.width, 0), Offset(size.width, l), p);
-    canvas.drawLine(Offset(0, size.height), Offset(l, size.height), p);
-    canvas.drawLine(Offset(0, size.height), Offset(0, size.height - l), p);
-    canvas.drawLine(Offset(size.width, size.height), Offset(size.width - l, size.height), p);
-    canvas.drawLine(Offset(size.width, size.height), Offset(size.width, size.height - l), p);
-  }
-
-  @override
-  bool shouldRepaint(covariant _ViseurPainter oldDelegate) => oldDelegate.color != color;
 }
