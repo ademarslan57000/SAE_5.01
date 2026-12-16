@@ -7,6 +7,7 @@ import 'scan/scanner.dart';
 import 'admin/admin.dart';
 import 'statistiques/statistiques.dart';
 import 'historique/historique.dart';
+import '../service/configuration_service.dart';
 
 class NavigationScreen extends StatefulWidget {
   const NavigationScreen({super.key});
@@ -52,7 +53,6 @@ class _NavigationScreenState extends State<NavigationScreen> {
           id: label,
           nom: meta?.$1 ?? label,
           icon: meta?.$2 ?? '🛡️',
-          isRequired: label == 'helmet' || label == 'vest' || label == 'boots',
         );
       }).toList();
     } catch (e) {
@@ -69,6 +69,17 @@ class _NavigationScreenState extends State<NavigationScreen> {
       if (!liste.any((e) => e.id == p.id)) {
         liste.add(p);
       }
+    }
+
+    Set<String> obligatoires;
+    try {
+      obligatoires = await ConfigurationService.chargerCodesObligatoires();
+    } catch (e) {
+      debugPrint('Erreur lecture EPI obligatoires : $e');
+      obligatoires = ConfigurationService.obligatoiresParDefaut;
+    }
+    for (final e in liste) {
+      e.isRequired = obligatoires.contains(e.id);
     }
 
     if (mounted) {
@@ -117,7 +128,12 @@ class _NavigationScreenState extends State<NavigationScreen> {
           ),
           AdminConfigScreen(
             equipements: _equipements,
-            onChanged: (_) => setState(() {}),
+            onChanged: (liste) {
+            setState(() {});
+            ConfigurationService.enregistrerObligatoires(liste).catchError(
+              (e) => debugPrint('Erreur sauvegarde EPI obligatoires : $e'),
+            );
+            },
             onModeleChange: _rechargerApresChangementModele,
           ),
           StatistiquesScreen(key: ValueKey('stats_$_currentIndex')),

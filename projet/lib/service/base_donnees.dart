@@ -16,15 +16,29 @@ class BaseDonnees {
 
     return await openDatabase(
       path,
-      version: 1,
+      version: 2,
       onConfigure: _onConfigure,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
   }
 
   static Future _onConfigure(Database db) async {
     //Activation des clés étrangères pour que ON DELETE CASCADE fonctionne
     await db.execute('PRAGMA foreign_keys = ON');
+  }
+
+  static Future _insererObligatoiresParDefaut(Database db) async {
+    await db.execute('''
+      INSERT OR IGNORE INTO chantier_equipement (chantier_id, equipement_id)
+      SELECT 1, id FROM equipement WHERE code_classe IN ('helmet', 'vest', 'boots')
+    ''');
+  }
+
+  static Future _onUpgrade(Database db, int ancienneVersion, int nouvelleVersion) async {
+    if (ancienneVersion < 2) {
+      await _insererObligatoiresParDefaut(db);
+    }
   }
 
   static Future _onCreate(Database db, int version) async {
@@ -147,5 +161,6 @@ class BaseDonnees {
     for (var eq in equipementsBase) {
       await db.insert('equipement', eq);
     }
+    await _insererObligatoiresParDefaut(db);
   }
 }
