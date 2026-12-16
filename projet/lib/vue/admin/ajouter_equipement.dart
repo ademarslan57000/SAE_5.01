@@ -51,10 +51,19 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
   Future<void> _validerFormulaireEtDemarrerCapture() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final eq = await EquipementCustomService.creerEquipementPersonnalise(
-      nom: _nomController.text,
-      icone: _iconeChoisie,
-    );
+    final Equipement eq;
+    try {
+      eq = await EquipementCustomService.creerEquipementPersonnalise(
+        nom: _nomController.text,
+        icone: _iconeChoisie,
+      );
+    } on EquipementExistantException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message), backgroundColor: Colors.red),
+      );
+      return;
+    }
 
     final consignesChargees = await EquipementCustomService.chargerConsignesProtocole(
       nomEquipement: _nomController.text,

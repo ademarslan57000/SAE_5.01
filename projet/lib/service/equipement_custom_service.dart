@@ -11,6 +11,14 @@ import 'package:share_plus/share_plus.dart';
 import '../modele/equipement.dart';
 import 'base_donnees.dart';
 
+class EquipementExistantException implements Exception {
+  final String message;
+  const EquipementExistantException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 class EquipementCustomService {
   static const int objectifPhotos = 20;
   static const String cheminProtocoleAsset = 'assets/PROTOCOLE_COLLECTE.md';
@@ -48,11 +56,6 @@ class EquipementCustomService {
     }
     if (s.startsWith('masque')) return 'mask';
     if (s.startsWith('harnais')) return 'harness';
-    if (s.startsWith('casque')) return 'helmet';
-    if (s.startsWith('gilet')) return 'vest';
-    if (s.startsWith('gant')) return 'gloves';
-    if (s.startsWith('chaussure')) return 'boots';
-    if (s.startsWith('lunette')) return 'goggles';
 
     s = s.replaceAll(RegExp(r'[^a-z0-9]+'), '_');
     s = s.replaceAll(RegExp(r'^_+|_+$'), '');
@@ -133,10 +136,21 @@ class EquipementCustomService {
       where: 'code_classe = ?',
       whereArgs: [codeClasse],
     );
-
+    if (codeClasse == 'person') {
+      throw const EquipementExistantException(
+        '« person » est réservé à la détection de personne, choisissez un autre nom.',
+      );
+    }
     int idBase;
     if (existing.isNotEmpty) {
-      idBase = existing.first['id'] as int;
+      final ligne = existing.first;
+      if (ligne['personnalise'] == 0 || ligne['detectable'] == 1) {
+        throw EquipementExistantException(
+          '« ${ligne['nom_affiche']} » existe déjà (code $codeClasse). '
+          'Choisissez un nom plus précis.',
+        );
+      }
+      idBase = ligne['id'] as int;
       await db.update(
         'equipement',
         {
