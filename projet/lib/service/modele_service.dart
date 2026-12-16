@@ -137,7 +137,7 @@ class ModeleService {
     final classes = contenu
         .split('\n')
         .map((l) => l.trim().toLowerCase())
-        .where((l) => l.isNotEmpty)
+        .where((l) => l.isNotEmpty && l != 'person')
         .toList();
 
     final db = await BaseDonnees.instance;

@@ -46,7 +46,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       // Charge les labels depuis le modèle actif (importé ou assets/labels.txt)
       final List<String> lignes = await ModeleService.chargerLabelsActifs();
 
-      liste = lignes.map((label) {
+      liste = lignes.where((label) => label != 'person').map((label) {
         final meta = _labelsMetadonnees[label];
         return Equipement(
           id: label,
@@ -65,6 +65,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
 
     final persos = await EquipementCustomService.chargerEquipementsPersonnalises();
     for (final p in persos) {
+      if (p.id == 'person') continue;
       if (!liste.any((e) => e.id == p.id)) {
         liste.add(p);
       }
