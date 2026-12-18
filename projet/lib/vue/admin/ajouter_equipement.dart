@@ -8,7 +8,9 @@ import '../../service/equipement_custom_service.dart';
 import '../../service/auth_service.dart';
 
 class AjouterEquipementScreen extends StatefulWidget {
-  const AjouterEquipementScreen({super.key});
+  final Equipement? equipementInitial;
+
+  const AjouterEquipementScreen({super.key, this.equipementInitial});
 
   @override
   State<AjouterEquipementScreen> createState() => _AjouterEquipementScreenState();
@@ -46,6 +48,31 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
   int get _prochainSlotIndex {
     final idx = _photosSlots.indexWhere((e) => e == null);
     return idx == -1 ? EquipementCustomService.objectifPhotos - 1 : idx;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.equipementInitial != null) {
+      _equipementCree = widget.equipementInitial;
+      _nomController.text = widget.equipementInitial!.nom;
+      _iconeChoisie = widget.equipementInitial!.icon;
+      _reprendreCaptureExistante();
+    }
+  }
+
+  Future<void> _reprendreCaptureExistante() async {
+    final consignesChargees = await EquipementCustomService.chargerConsignesProtocole(
+      nomEquipement: _equipementCree!.nom,
+    );
+    if (!mounted) return;
+    setState(() {
+      _consignes = consignesChargees;
+      _etape = _nombrePhotosCapturees >= EquipementCustomService.objectifPhotos ? 2 : 1;
+    });
+    if (_etape == 1) {
+      await _initialiserCamera();
+    }
   }
 
   Future<void> _validerFormulaireEtDemarrerCapture() async {
@@ -195,6 +222,32 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
     }
   }
 
+  Future<bool> _confirmerSortie() async {
+    if (_etape != 1 || _nombrePhotosCapturees == 0) return true;
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Quitter la capture guidée ?'),
+        content: Text(
+          'Vous avez capturé $_nombrePhotosCapturees/${EquipementCustomService.objectifPhotos} photo(s). '
+          'Voulez-vous vraiment quitter cet écran ?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Continuer'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Quitter'),
+          ),
+        ],
+      ),
+    );
+    return res ?? false;
+  }
+
   @override
   void dispose() {
     _nomController.dispose();
@@ -308,7 +361,6 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
     final String consigneActuelle =
         slotActuel < _consignes.length ? _consignes[slotActuel] : 'Photo ${slotActuel + 1}/$total';
 
-    // Miniatures déjà enregistrées (avec leur vrai numéro de slot)
     final List<int> slotsRemplis = [];
     for (int i = 0; i < total; i++) {
       if (_photosSlots[i] != null) slotsRemplis.add(i);
@@ -316,7 +368,6 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
 
     return Column(
       children: [
-        // Bandeau consigne du protocole (section 7)
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(14),
@@ -387,7 +438,6 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
           ),
         ),
 
-        // Prévisualisation caméra
         Expanded(
           child: Stack(
             fit: StackFit.expand,
@@ -418,7 +468,6 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
           ),
         ),
 
-        // Bandeau miniatures numérotées + Déclencheur
         Container(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 18),
           color: Colors.black,
@@ -430,7 +479,7 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: slotsRemplis.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, idx) {
                       final slot = slotsRemplis[idx];
                       final path = _photosSlots[slot]!;
@@ -647,13 +696,23 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
       );
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Ajouter un équipement'),
+    return PopScope(
+      canPop: _etape != 1 || _nombrePhotosCapturees == 0,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final quitter = await _confirmerSortie();
+        if (quitter && context.mounted) {
+          Navigator.pop(context, _equipementCree);
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Ajouter un équipement'),
+        ),
+        body: _etape == 0
+            ? _buildEtapeFormulaire()
+            : (_etape == 1 ? _buildEtapeCapture() : _buildEtapeExport()),
       ),
-      body: _etape == 0
-          ? _buildEtapeFormulaire()
-          : (_etape == 1 ? _buildEtapeCapture() : _buildEtapeExport()),
     );
   }
 }

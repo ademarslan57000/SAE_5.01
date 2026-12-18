@@ -26,13 +26,14 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
   void _toggleAll(bool value) {
     setState(() {
       for (var item in widget.equipements) {
-        item.isRequired = value;
+        // Ne rend jamais obligatoire un équipement non détectable par l'IA
+        item.isRequired = value ? item.detectable : false;
       }
     });
     widget.onChanged(widget.equipements);
   }
 
-  Future<void> _ouvrirAjoutEquipement() async {
+  Future<void> _ouvrirAjoutEquipement({Equipement? equipementExistant}) async {
     if (!_estAdmin) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -45,7 +46,9 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
 
     final Equipement? nouvelEquipement = await Navigator.push<Equipement>(
       context,
-      MaterialPageRoute(builder: (_) => const AjouterEquipementScreen()),
+      MaterialPageRoute(
+        builder: (_) => AjouterEquipementScreen(equipementInitial: equipementExistant),
+      ),
     );
 
     if (nouvelEquipement != null && mounted) {
@@ -74,7 +77,8 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final int requiredCount = widget.equipements.where((e) => e.isRequired).length;
+    final int requiredCount =
+        widget.equipements.where((e) => e.isRequired && e.detectable).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -93,7 +97,7 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
               if (val == 'none') _toggleAll(false);
             },
             itemBuilder: (context) => const [
-              PopupMenuItem(value: 'all', child: Text('Tout cocher')),
+              PopupMenuItem(value: 'all', child: Text('Tout cocher (détectables)')),
               PopupMenuItem(value: 'none', child: Text('Tout décocher')),
             ],
           ),
@@ -101,7 +105,7 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
       ),
       floatingActionButton: _estAdmin
           ? FloatingActionButton.extended(
-              onPressed: _ouvrirAjoutEquipement,
+              onPressed: () => _ouvrirAjoutEquipement(),
               backgroundColor: Colors.amber,
               foregroundColor: Colors.black,
               icon: const Icon(Icons.add_a_photo),
@@ -155,9 +159,16 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
           ],
           const SizedBox(height: 12),
           ...widget.equipements.map((item) {
-            String sousTitre = item.isRequired ? 'Obligatoire au portique' : 'Facultatif';
-            if (item.personnalise && !item.detectable) {
-              sousTitre += ' • Dataset 20 photos prêt (en attente réentraînement)';
+            final bool estDetectable = item.detectable;
+            final bool estActif = estDetectable && item.isRequired;
+
+            String sousTitre;
+            if (!estDetectable) {
+              sousTitre = item.personnalise
+                  ? 'Non détectable par l\'IA • En attente de réentraînement'
+                  : 'Non détectable par le modèle IA actuel';
+            } else {
+              sousTitre = estActif ? 'Obligatoire au portique' : 'Facultatif';
             }
 
             return Card(
@@ -166,22 +177,29 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
                 secondary: Text(item.icon, style: const TextStyle(fontSize: 24)),
                 title: Text(
                   item.nom,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: estDetectable ? null : Colors.grey,
+                  ),
                 ),
                 subtitle: Text(
                   sousTitre,
                   style: TextStyle(
-                    color: item.isRequired ? Colors.amber : Colors.grey,
+                    color: !estDetectable
+                        ? Colors.orangeAccent
+                        : (estActif ? Colors.amber : Colors.grey),
                     fontSize: 12,
                   ),
                 ),
-                value: item.isRequired,
-                onChanged: (val) {
-                  setState(() {
-                    item.isRequired = val;
-                  });
-                  widget.onChanged(widget.equipements);
-                },
+                value: estActif,
+                onChanged: !estDetectable
+                    ? null
+                    : (val) {
+                        setState(() {
+                          item.isRequired = val;
+                        });
+                        widget.onChanged(widget.equipements);
+                      },
               ),
             );
           }),

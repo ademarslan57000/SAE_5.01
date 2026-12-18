@@ -287,9 +287,10 @@ class TfliteService {
           g = yVal - ((352 * uVal + 731 * vVal) >> 10);
           b = yVal + ((1815 * uVal) >> 10);
 
-          if (r < 0) r = 0; else if (r > 255) r = 255;
-          if (g < 0) g = 0; else if (g > 255) g = 255;
-          if (b < 0) b = 0; else if (b > 255) b = 255;
+          r = r < 0 ? 0 : (r > 255 ? 255 : r);
+          g = g < 0 ? 0 : (g > 255 ? 255 : g);
+          b = b < 0 ? 0 : (b > 255 ? 255 : b);
+
         } else {
           final int offset = srcY * yRowStride + srcX * 4;
           r = yPlane[offset + 2];
