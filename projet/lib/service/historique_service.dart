@@ -167,6 +167,19 @@ class HistoriqueService {
     return resultats;
   }
 
+  static Future<({int total, int conformes})> compterPassages() async {
+    final db = await BaseDonnees.instance;
+    final rows = await db.rawQuery('''
+      SELECT COUNT(*) AS total,
+             SUM(CASE WHEN autorise = 1 THEN 1 ELSE 0 END) AS conformes
+      FROM scan
+    ''');
+    return (
+      total: (rows.first['total'] as num?)?.toInt() ?? 0,
+      conformes: (rows.first['conformes'] as num?)?.toInt() ?? 0,
+    );
+  }
+
   static Future<List> obtenirEquipementsPassage(int scanId) async {
     final db = await BaseDonnees.instance;
     return await db.rawQuery('''

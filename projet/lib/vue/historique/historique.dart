@@ -14,6 +14,8 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   List _passages = [];
+  int _total = 0;
+  int _conformes = 0;
   bool _isLoading = true;
 
   @override
@@ -32,11 +34,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _chargerHistorique() async {
     try {
       final data = await HistoriqueService.listerPassages();
+      final compteurs = await HistoriqueService.compterPassages();
       if (mounted) {
         setState(() {
           _passages = data;
+          _total = compteurs.total;
+          _conformes = compteurs.conformes;
           _isLoading = false;
-        });
+          });
       }
     } catch (e) {
       if (mounted) setState(() => _isLoading = false);
@@ -53,8 +58,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final total = _passages.length;
-    final conformes = _passages.where((p) => (p['autorise'] as int? ?? 0) == 1).length;
+    final total = _total;
+    final conformes = _conformes;
     final taux = total > 0 ? ((conformes / total) * 100).round() : 0;
 
     return Scaffold(
