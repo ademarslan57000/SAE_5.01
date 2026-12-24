@@ -308,9 +308,34 @@ class _GestionModeleScreenState extends State<GestionModeleScreen> {
                             ? const Chip(label: Text('Actif', style: TextStyle(fontSize: 11)))
                             : IconButton(
                                 icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                                onPressed: () async {
-                                  await ModeleService.supprimerModele(m);
-                                  await _chargerDonnees();
+                                  onPressed: () async {
+                                  final confirme = await showDialog<bool>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: const Text('Supprimer ce modèle ?'),
+                                      content: Text(
+                                        'Le modèle « ${m.version} » et ses fichiers seront supprimés définitivement.',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(ctx, false),
+                                          child: const Text('Annuler'),
+                                        ),
+                                        ElevatedButton(
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.red,
+                                            foregroundColor: Colors.white,
+                                          ),
+                                          onPressed: () => Navigator.pop(ctx, true),
+                                          child: const Text('Supprimer le modèle'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirme == true) {
+                                    await ModeleService.supprimerModele(m);
+                                    await _chargerDonnees();
+                                  }
                                 },
                               ),
                         onTap: m.actif ? null : () => _basculerModele(m.id),

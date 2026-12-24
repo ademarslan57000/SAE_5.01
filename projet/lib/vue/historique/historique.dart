@@ -41,7 +41,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           _total = compteurs.total;
           _conformes = compteurs.conformes;
           _isLoading = false;
-          });
+        });
       }
     } catch (e) {
       if (mounted) setState(() => _isLoading = false);
@@ -76,7 +76,32 @@ class _HistoryScreenState extends State<HistoryScreen> {
               icon: const Icon(Icons.delete_outline),
               tooltip: 'Vider l\'historique',
               onPressed: () async {
-                await HistoriqueService.viderHistorique();
+                final confirme = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Vider l\'historique ?'),
+                    content: Text(
+                      'Les $_total passages enregistrés seront supprimés définitivement.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Annuler'),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.red,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Vider l\'historique'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirme == true) {
+                  await HistoriqueService.viderHistorique();
+                }
               },
             ),
         ],
