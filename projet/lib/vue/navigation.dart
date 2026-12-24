@@ -107,7 +107,7 @@ class _NavigationScreenState extends State<NavigationScreen> {
       );
     }
 
-    final equipementsRequis = _equipements.where((e) => e.isRequired).toList();
+    final equipementsRequis = _equipements.where((e) => e.isRequired && e.detectable).toList();
 
     // Un ouvrier n'a accès qu'à l'écran de Scan
     if (!_estAdmin) {

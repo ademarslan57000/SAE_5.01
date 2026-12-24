@@ -219,6 +219,22 @@ class EquipementCustomService {
     return destPath;
   }
 
+  /// Retrouve sur le disque les photos déjà prises pour [equipement] :
+  /// 20 emplacements, null quand la photo correspondante n'existe pas.
+  static Future<List<String?>> chargerPhotosExistantes(Equipement equipement) async {
+    final slots = List<String?>.filled(objectifPhotos, null);
+    if (kIsWeb) return slots;
+
+    final appDir = await getApplicationDocumentsDirectory();
+    final dossier = p.join(appDir.path, 'datasets', equipement.id);
+    for (int i = 0; i < objectifPhotos; i++) {
+      final numStr = (i + 1).toString().padLeft(2, '0');
+      final chemin = p.join(dossier, '${equipement.id}_photo_$numStr.jpg');
+      if (await File(chemin).exists()) slots[i] = chemin;
+    }
+    return slots;
+  }
+
   /// Supprime une photo du disque, du cache image et de SQLite
   static Future<void> supprimerPhotoCapture(String chemin) async {
     try {

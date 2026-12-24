@@ -173,33 +173,46 @@ class _AdminConfigScreenState extends State<AdminConfigScreen> {
 
             return Card(
               margin: const EdgeInsets.symmetric(vertical: 4),
-              child: SwitchListTile(
-                secondary: Text(item.icon, style: const TextStyle(fontSize: 24)),
-                title: Text(
-                  item.nom,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: estDetectable ? null : Colors.grey,
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    secondary: Text(item.icon, style: const TextStyle(fontSize: 24)),
+                    title: Text(
+                      item.nom,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: estDetectable ? null : Colors.grey,
+                      ),
+                    ),
+                    subtitle: Text(
+                      sousTitre,
+                      style: TextStyle(
+                        color: !estDetectable
+                            ? Colors.orangeAccent
+                            : (estActif ? Colors.amber : Colors.grey),
+                        fontSize: 12,
+                      ),
+                    ),
+                    value: estActif,
+                    onChanged: !estDetectable
+                        ? null
+                        : (val) {
+                            setState(() {
+                              item.isRequired = val;
+                            });
+                            widget.onChanged(widget.equipements);
+                          },
                   ),
-                ),
-                subtitle: Text(
-                  sousTitre,
-                  style: TextStyle(
-                    color: !estDetectable
-                        ? Colors.orangeAccent
-                        : (estActif ? Colors.amber : Colors.grey),
-                    fontSize: 12,
-                  ),
-                ),
-                value: estActif,
-                onChanged: !estDetectable
-                    ? null
-                    : (val) {
-                        setState(() {
-                          item.isRequired = val;
-                        });
-                        widget.onChanged(widget.equipements);
-                      },
+                  if (_estAdmin && item.personnalise && !estDetectable)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () => _ouvrirAjoutEquipement(equipementExistant: item),
+                        icon: const Icon(Icons.add_a_photo, size: 18),
+                        label: const Text('Reprendre / compléter la capture'),
+                      ),
+                    ),
+                ],
               ),
             );
           }),

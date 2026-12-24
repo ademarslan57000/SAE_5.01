@@ -65,8 +65,10 @@ class _AjouterEquipementScreenState extends State<AjouterEquipementScreen> {
     final consignesChargees = await EquipementCustomService.chargerConsignesProtocole(
       nomEquipement: _equipementCree!.nom,
     );
+    final photos = await EquipementCustomService.chargerPhotosExistantes(_equipementCree!);
     if (!mounted) return;
     setState(() {
+      _photosSlots.setAll(0, photos);
       _consignes = consignesChargees;
       _etape = _nombrePhotosCapturees >= EquipementCustomService.objectifPhotos ? 2 : 1;
     });
