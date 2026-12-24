@@ -2,6 +2,8 @@ import 'dart:core';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 import 'base_donnees.dart';
 import '../modele/decision.dart';
@@ -81,7 +83,10 @@ class HistoriqueService {
     final img = await picture.toImage(width.toInt(), height.toInt());
     final pngBytes = await img.toByteData(format: ui.ImageByteFormat.png);
 
-    final file = File('${Directory.systemTemp.path}/scan_${DateTime.now().millisecondsSinceEpoch}.png');
+    final appDir = await getApplicationDocumentsDirectory();
+    final dossierScans = Directory(p.join(appDir.path, 'scans'));
+    await dossierScans.create(recursive: true);
+    final file = File(p.join(dossierScans.path, 'scan_${DateTime.now().millisecondsSinceEpoch}.png'));
     await file.writeAsBytes(pngBytes!.buffer.asUint8List());
     return file.path;
   }
@@ -191,8 +196,19 @@ class HistoriqueService {
     ''', [scanId]);
   }
 
-  static Future<void> viderHistorique() async {
+    static Future<void> viderHistorique() async {
     final db = await BaseDonnees.instance;
+
+    final rows = await db.query('scan', columns: ['image_chemin']);
+    for (final r in rows) {
+      final chemin = r['image_chemin'] as String?;
+      if (chemin == null) continue;
+      try {
+        final fichier = File(chemin);
+        if (await fichier.exists()) await fichier.delete();
+      } catch (_) {}
+    }
+
     await db.delete('scan');
     refreshNotifier.value++;
   }
