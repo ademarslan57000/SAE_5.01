@@ -36,6 +36,25 @@ ResultatDecision decider(
   return ResultatDecision(detectes: retenues, manquants: manquants);
 }
 
+//état du portique à un instant donné.
+enum EtatPortique { controleImpossible, accesRefuse, accesAutorise }
+
+//règle unique, utilisée à la fois pour l'affichage du scanner et pour
+//l'enregistrement du passage : les deux ne peuvent donc plus se contredire.
+//Le contrôle est impossible tant qu'aucune image n'a été analysée, quand l'image
+//n'est pas exploitable (trop sombre, personne ou plusieurs personnes devant la
+//caméra) ou quand aucun équipement n'est exigé.
+EtatPortique etatPortique({
+  required ResultatDecision? decision,
+  required bool imageExploitable,
+  required List<Equipement> equipementsRequis,
+}) {
+  if (decision == null || !imageExploitable || equipementsRequis.isEmpty) {
+    return EtatPortique.controleImpossible;
+  }
+  return decision.accesAutorise ? EtatPortique.accesAutorise : EtatPortique.accesRefuse;
+}
+
 class StabilisateurDecision {
   final int maxFrames;
   final int minConfirmations;

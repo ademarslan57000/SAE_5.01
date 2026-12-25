@@ -206,6 +206,27 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   ResultatDecision get _decisionCourante =>
       _decision ?? ResultatDecision(detectes: const {}, manquants: widget.equipementsRequis);
 
+  //même règle pour l'affichage et pour l'enregistrement du passage
+  EtatPortique get _etat => etatPortique(
+        decision: _decision,
+        imageExploitable: _diagnostic.estValide,
+        equipementsRequis: widget.equipementsRequis,
+      );
+
+  String _libelleBouton(EtatPortique etat) {
+    if (_isSaving) return 'Sauvegarde...';
+    switch (etat) {
+      case EtatPortique.accesAutorise:
+        return 'Valider le passage';
+      case EtatPortique.accesRefuse:
+        return 'Vérifier l\'accès';
+      case EtatPortique.controleImpossible:
+        if (widget.equipementsRequis.isEmpty) return 'Aucun EPI obligatoire configuré';
+        if (_tfliteService.isLoaded && _decision == null) return 'Analyse en cours...';
+        return 'Contrôle impossible';
+    }
+  }
+
   //photo prise sans interrompre le flux d'analyse, pour rester au plus près des boîtes enregistrées
   Future<String?> _prendrePhoto() async {
     final controller = _controller;
@@ -221,6 +242,9 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _validerPassage() async {
+    //l'état a pu changer entre l'affichage du bouton et l'appui
+    if (_etat == EtatPortique.controleImpossible) return;
+
     //décision et boîtes figées à l'instant du clic, photo prise aussitôt après :
     //les trois décrivent la même scène.
     final decision = _decisionCourante;
@@ -309,9 +333,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     }
 
     final resultat = _decisionCourante;
-    final bool conforme = _diagnostic.estValide &&
-        widget.equipementsRequis.isNotEmpty &&
-        resultat.accesAutorise;
+    final etat = _etat;
+    final bool conforme = etat == EtatPortique.accesAutorise;
     bool isDetectedStable(Equipement eq) => resultat.detectes.containsKey(eq.id);
 
     return Scaffold(
@@ -449,6 +472,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: conforme ? Colors.green : Colors.red[700],
+                      disabledBackgroundColor: Colors.grey[800],
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                     icon: _isSaving
@@ -459,16 +483,18 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                           )
                         : Icon(conforme ? Icons.check : Icons.lock_outline, color: Colors.white),
                     label: Text(
-                      _isSaving
-                          ? 'Sauvegarde...'
-                          : (conforme ? 'Valider le passage' : 'Vérifier l\'accès'),
+                      _libelleBouton(etat),
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                         color: Colors.white,
                       ),
                     ),
-                    onPressed: (_isSaving || !_tfliteService.isLoaded) ? null : _validerPassage,
+                    onPressed: (_isSaving ||
+                            !_tfliteService.isLoaded ||
+                            etat == EtatPortique.controleImpossible)
+                        ? null
+                        : _validerPassage,
                   ),
                 ),
               ],
